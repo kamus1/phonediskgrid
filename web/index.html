@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; connect-src 'self'; img-src data:">
+<title>Espacio del iPhone</title>
+<style>
+:root { color-scheme: light dark; --fondo: #ffffff; --plano: #f4f4f2; --tinta: #191919; --suave: #666666; --linea: #dededb;
+  --fotos: #6aabf1; --video: #257de0; --apps: #f47230; --datos: #00b894; --ios: #7d7d7a; --otros: #b4b4b0; --resto: #9a9a96; }
+@media (prefers-color-scheme: dark) { :root { --fondo: #191919; --plano: #232322; --tinta: #efefef; --suave: #9c9c9c; --linea: #3a3a38;
+  --fotos: #6aabf1; --video: #2370cd; --apps: #e76624; --datos: #00a888; --ios: #70706d; --otros: #a3a39f; --resto: #868682; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--fondo); color: var(--tinta); font: 15px/1.5 system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--linea); }
+h1 { font-size: 16px; margin: 0; } h2 { font-size: 20px; line-height: 1.3; margin: 0; } h3 { font-size: 15px; margin: 0 0 4px; }
+p { margin: 0; } .suave { color: var(--suave); } .der { margin-left: auto; }
+button, .boton { font: inherit; font-weight: 600; border: 1px solid transparent; border-radius: 8px; padding: 9px 16px; cursor: pointer; background: var(--tinta); color: var(--fondo); }
+button.sec, .boton.sec { background: transparent; color: var(--tinta); border-color: var(--linea); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible, .boton:focus-within { outline: 2px solid var(--video); outline-offset: 2px; }
+#inicio { flex: 1; overflow: auto; }
+.centro { max-width: 720px; margin: 0 auto; padding: 48px 20px; display: grid; gap: 32px; }
+.accion { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+#informes { display: grid; gap: 8px; justify-items: start; margin-top: 12px; }
+#soltar { border: 2px dashed var(--linea); border-radius: 12px; padding: 28px; } #soltar.sobre { border-color: var(--video); background: var(--plano); }
+#archivo { position: absolute; opacity: 0; width: 1px; height: 1px; }
+ol { margin: 8px 0 0; padding-left: 22px; } li { margin: 4px 0; }
+#progreso progress { width: 100%; height: 8px; accent-color: var(--video); } #error { border-left: 3px solid #dc3c3d; padding: 4px 12px; }
+.ocupado .accion, .ocupado #informes { opacity: .4; pointer-events: none; }
+#resultado { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 14px 20px 20px; gap: 12px; }
+#disco { display: flex; gap: 2px; height: 12px; } #disco i { flex-basis: 0; min-width: 2px; border-radius: 3px; } .libre { box-shadow: inset 0 0 0 1px var(--suave); }
+#leyenda { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; } .marca { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; flex: none; }
+#avisos { display: grid; gap: 4px; } #avisos p { background: var(--plano); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+#migas { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; } #migas button { background: none; color: var(--tinta); padding: 3px 6px; font-weight: 400; overflow-wrap: anywhere; text-align: left; } #migas button:hover { background: var(--plano); } #migas [aria-current] { font-weight: 600; }
+.cuerpo { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; }
+.mapa { position: relative; min-height: 280px; overflow: hidden; } #mapa { position: absolute; inset: 0; cursor: pointer; }
+aside { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.vistas { display: flex; background: var(--plano); border-radius: 8px; padding: 3px; } .vistas button { flex: 1; padding: 5px 8px; background: none; color: var(--suave); font-weight: 400; border-radius: 6px; } .vistas [aria-pressed=true] { background: var(--fondo); color: var(--tinta); font-weight: 600; }
+#lista { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; } #lista li { margin: 0; }
+.fila { width: 100%; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 52px; align-items: center; gap: 0 6px; padding: 7px 6px; border-radius: 6px; background: none; color: var(--tinta); font-weight: 400; font-size: 14px; text-align: left; border: 0; }
+.fila:hover { background: var(--plano); } button.fila .nom { font-weight: 600; } .nom { overflow-wrap: anywhere; } .nom small { display: block; font-weight: 400; } .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.barra { grid-column: 2 / -1; height: 4px; margin-top: 4px; } .barra i { display: block; height: 4px; min-width: 2px; border-radius: 2px; }
+#nota { position: fixed; z-index: 5; pointer-events: none; max-width: 340px; display: grid; background: var(--fondo); border: 1px solid var(--linea); border-radius: 8px; padding: 8px 12px; font-size: 14px; box-shadow: 0 4px 16px #0003; overflow-wrap: anywhere; }
+@media (max-width: 820px) { body { height: auto; min-height: 100dvh; } .cuerpo { grid-template-columns: minmax(0, 1fr); } .mapa { height: 60vh; } }
+</style>
+</head>
+<body>
+<header><h1>Espacio del iPhone</h1><span id="equipo" class="suave"></span><button id="otro" class="sec der" hidden>Volver al inicio</button></header>
+<main id="inicio"><div class="centro">
+  <section id="cable" hidden>
+    <h2>Buscando el iPhone…</h2><p class="estado suave"></p>
+    <div class="accion"><button id="rapido" disabled>Analizar por cable</button><button id="buscar" class="sec" disabled>Buscar informe completo</button></div>
+    <div id="informes"></div>
+  </section>
+  <div id="progreso" hidden><p>Leyendo…</p><progress max="1"></progress></div>
+  <p id="error" role="alert" hidden></p>
+  <section id="soltar">
+    <h2>Arrastra aquí el informe de Apple</h2>
+    <p class="suave">Es el archivo que empieza con "FilesystemMeta". Se lee en este equipo y no se sube a ninguna parte.</p>
+    <div class="accion"><label class="boton">Elegir archivo<input id="archivo" type="file" multiple></label><button id="ejemplo" class="sec">Ver un ejemplo</button></div>
+  </section>
+  <section>
+    <h3>Cómo crear el informe en el iPhone</h3>
+    <p class="suave">Tarda unos 20 minutos y necesita cerca de 2 GB libres.</p>
+    <ol>
+      <li>En Safari, en el iPhone, abre <b>developer.apple.com/feedback-assistant/profiles-and-logs</b> y entra con tu cuenta de Apple.</li>
+      <li>Busca <b>Disk Space Diagnostics (FSMetadata)</b> para iOS y toca <b>Profile</b>.</li>
+      <li>Abre Ajustes, toca <b>Perfil descargado</b> e instálalo.</li>
+      <li>Desconecta el cable y activa el modo avión, como pide Apple.</li>
+      <li>En Ajustes › Privacidad y seguridad › Análisis y mejoras, toca <b>Snapshot filesystem metadata</b> y espera.</li>
+      <li>Con el programa, conecta el cable y toca <b>Buscar informe completo</b>. Sin él, abre "FilesystemMeta" en Datos de análisis, compártelo a este equipo y arrástralo aquí.</li>
+    </ol>
+  </section>
+</div></main>
+<main id="resultado" hidden>
+  <p id="capacidad"></p><div id="disco"></div><div id="leyenda"></div><div id="avisos"></div>
+  <nav id="migas" aria-label="Dónde estás"></nav>
+  <div class="cuerpo">
+    <div class="mapa"><canvas id="mapa" role="img" aria-label="Mapa de espacio. La lista de al lado tiene los mismos datos."></canvas></div>
+    <aside><div class="vistas"><button data-vista="dentro">Contenido</button><button data-vista="grandes">Más grandes</button></div><ul id="lista"></ul></aside>
+  </div>
+</main>
+<div id="nota" hidden></div>
+<script id="core">
+'use strict';
+// Lógica sin interfaz: lee el informe de Apple y arma el árbol. Corre en un Worker, en la página y en los tests.
+const CHICO = 65536;          // los archivos menores se suman juntos, para no guardar millones de nodos
+const MAX_HIJOS = 400;
+const EXT_VIDEO = new Set(['mov', 'mp4', 'm4v', '3gp', 'avi', 'mkv']);
+const CARPETAS_FOTOS = new Set(['DCIM', 'PhotoData', 'Photos', 'PhotoStreamsData', 'PhotoCloudSharingData', 'MediaAnalysis']);
+const UUID = /^[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}$/i;
+const NOMBRES = {
+  PhotoData: 'Miniaturas y datos de Fotos', iTunes_Control: 'Música', Books: 'Libros', Downloads: 'Descargas',
+  Recordings: 'Notas de voz', Podcasts: 'Podcasts',
+  MobileAsset: 'Siri, voces, idiomas y modelos (MobileAsset)', MobileAssets: 'Siri, voces, idiomas y modelos (MobileAsset)',
+};
+const APPS_APPLE = {
+  'com.apple.MobileSMS': 'Mensajes', 'com.apple.mobileslideshow': 'Fotos (app)', 'com.apple.mobilemail': 'Mail',
+  'com.apple.mobilesafari': 'Safari', 'com.apple.mobilenotes': 'Notas', 'com.apple.Maps': 'Mapas',
+  'com.apple.podcasts': 'Podcasts', 'com.apple.Music': 'Música', 'com.apple.DocumentsApp': 'Archivos',
+};
+const CAT = { fotos: 'Fotos y videos', apps: 'Apps', datos: 'Datos del sistema', ios: 'iOS', otros: 'Otros archivos', resto: 'Sin detalle' };
+
+const extension = n => { const i = n.lastIndexOf('.'); return i < 0 ? '' : n.slice(i + 1).toLowerCase(); };
+const esVideo = n => EXT_VIDEO.has(extension(n));
+
+// ---------- árbol ----------
+const nodo = n => ({ n, s: 0, k: 0, c: null, ps: 0, pk: 0 });
+function hijo(p, n) {
+  if (!p.c) p.c = new Map();
+  let h = p.c.get(n);
+  if (!h) p.c.set(n, h = nodo(n));
+  return h;
+}
+function agregar(raiz, partes, tam) {
+  let p = raiz;
+  const ult = partes.length - 1;
+  p.s += tam; p.k++;
+  for (let i = 0; i < ult; i++) { p = hijo(p, partes[i]); p.s += tam; p.k++; }
+  if (tam < CHICO && ult > 0) { p.ps += tam; p.pk++; return; }
+  const h = hijo(p, partes[ult]);
+  h.s += tam; h.k++;
+}
+function fusionar(a, b) {
+  a.s += b.s; a.k += b.k; a.ps += b.ps; a.pk += b.pk;
+  if (b.c) for (const [n, h] of b.c) { const x = a.c && a.c.get(n); if (x) fusionar(x, h); else { if (!a.c) a.c = new Map(); a.c.set(n, h); } }
+}
+function compactar(nd) {
+  const r = { n: nd.n, s: nd.s, k: nd.k };
+  if (!nd.c) return r;
+  const hijos = [...nd.c.values()].filter(h => h.s > 0).sort((a, b) => b.s - a.s);
+  const sal = hijos.slice(0, MAX_HIJOS).map(compactar);
+  const resto = hijos.slice(MAX_HIJOS);
+  if (resto.length) sal.push({ n: `${resto.length.toLocaleString('es')} elementos más`, s: resto.reduce((t, h) => t + h.s, 0), k: resto.reduce((t, h) => t + h.k, 0), x: 1 });
+  if (nd.ps && sal.length) sal.push({ n: 'Archivos pequeños', s: nd.ps, k: nd.pk, x: 1 });
+  if (sal.length) r.c = sal.sort((a, b) => b.s - a.s);
+  return r;
+}
+
+// ---------- de ruta del iPhone a lugar en el árbol ----------
+const contexto = (apps = {}) => ({ raiz: nodo('iPhone'), apps, bundle: new Map(), pistas: new Map(), usado: 0, filas: 0, omitidas: 0, listados: 0, ignorados: [] });
+
+// Las carpetas de apps se llaman como un UUID. Sin cable, el nombre se deduce de archivos típicos que hay dentro.
+function pista(ctx, uuid, dentro) {
+  if (dentro[0] !== 'Library' || !dentro[2]) return;
+  let m = null, peso = 0;
+  if (dentro[1] === 'SplashBoard' && dentro[3]) { m = /^sceneID:(.+?)-/.exec(dentro[3]) || /^(.+?) - /.exec(dentro[3]); peso = 8; }
+  else if (dentro[1] === 'Saved Application State') { m = /^(.+)\.savedState$/.exec(dentro[2]); peso = 4; }
+  else if (dentro[1] === 'Preferences') { m = /^([\w-]+(?:\.[\w-]+){2,})\.plist$/.exec(dentro[2]); peso = 2; }
+  else if (dentro[1] === 'Caches') { m = /^([a-z]+(?:\.[\w-]+){2,})$/i.exec(dentro[2]); peso = 1; }
+  if (!m) return;
+  let v = ctx.pistas.get(uuid);
+  if (!v) ctx.pistas.set(uuid, v = new Map());
+  v.set(m[1], (v.get(m[1]) || 0) | peso);
+}
+const conNombre = (p, i) => { const r = p.slice(i); if (r.length && NOMBRES[r[0]]) r[0] = NOMBRES[r[0]]; return r; };
+
+function clasificar(ruta, ctx) {
+  const p = ruta.split('/').filter(Boolean);
+  if (p[0] === 'var') p.unshift('private');
+  if (p[0] !== 'private' || p[1] !== 'var') return [CAT.ios, ...p];
+  if (p[2] === 'mobile') {
+    if (p[3] === 'Media') {
+      if (p[4] === 'DCIM' && p.length > 6) return [CAT.fotos, esVideo(ruta) ? 'Videos' : 'Fotos', p.slice(5).join('/')];
+      return [CARPETAS_FOTOS.has(p[4]) ? CAT.fotos : CAT.otros, ...conNombre(p, 4)];
+    }
+    if (p[3] === 'Containers' && UUID.test(p[6] || '') && p[5] !== 'InternalDaemon') {
+      const tipo = p[4] === 'Shared' ? 'Datos compartidos' : p[5] === 'PluginKitPlugin' ? 'Extensiones' : 'Datos';
+      const dentro = p.slice(7);
+      pista(ctx, p[6], dentro);
+      return [CAT.apps, '\0' + p[6], tipo, ...dentro];
+    }
+    if (p[3] === 'Library' && p[4] === 'SMS') return [CAT.apps, 'Mensajes', ...p.slice(5)];
+    if (p[3] === 'Library' && p[4] === 'Mail') return [CAT.apps, 'Mail', ...p.slice(5)];
+    const d = p.findIndex(x => x.endsWith('.discardedCaches'));
+    if (d > 0 && p[d + 2]) return [CAT.datos, 'Caché borrada sin eliminar', p[d + 2], ...p.slice(d + 1, d + 2), ...p.slice(d + 3)];
+  }
+  if (p[2] === 'containers' && p[3] === 'Bundle' && UUID.test(p[5] || '')) {
+    if (p[6] && p[6].endsWith('.app')) ctx.bundle.set(p[5], p[6].slice(0, -4));
+    return [CAT.apps, '\0' + p[5], 'App', ...p.slice(6)];
+  }
+  return [CAT.datos, ...conNombre(p, 2)];
+}
+
+const normal = s => s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
+const GENERICOS = new Set(['com', 'net', 'org', 'app', 'apps', 'ios', 'iphone', 'mobile', 'group', 'shared', 'apple', 'inc', 'client']);
+function emparejar(id, nombres) {
+  const partes = id.split('.').map(normal).filter(x => x.length > 2 && !GENERICOS.has(x));
+  let mejor = null, nota = 0;
+  for (const nom of nombres) {
+    const n = normal(nom);
+    if (n.length < 3) continue;
+    for (const p of partes) {
+      const v = p === n ? 1000 : p.length > 3 && n.length > 3 && (p.includes(n) || n.includes(p)) ? Math.min(p.length, n.length) : 0;
+      if (v > nota) { nota = v; mejor = nom; }
+    }
+  }
+  return mejor;
+}
+function nombrarApps(ctx) {
+  const apps = ctx.raiz.c && ctx.raiz.c.get(CAT.apps);
+  if (!apps || !apps.c) return;
+  const nombres = [...new Set(ctx.bundle.values())];
+  const nuevo = new Map();
+  for (const [clave, nd] of apps.c) {
+    let nom = clave;
+    if (clave[0] === '\0') {
+      const uuid = clave.slice(1);
+      const votos = [...(ctx.pistas.get(uuid) || [])].sort((a, b) => b[1] - a[1]);
+      const id = votos.length ? votos[0][0].replace(/^group\./, '') : null;
+      nom = ctx.apps[uuid] || ctx.apps[uuid.toUpperCase()] || ctx.bundle.get(uuid)
+        || (id && (APPS_APPLE[id] || (!id.startsWith('com.apple.') && emparejar(id, nombres)) || id))
+        || `App sin identificar (${uuid.slice(0, 8)})`;
+    }
+    nd.n = nom;
+    const ya = nuevo.get(nom);
+    if (ya) fusionar(ya, nd); else nuevo.set(nom, nd);
+  }
+  apps.c = nuevo;
+}
+// Una Live Photo es una foto más un video corto con el mismo nombre: no es un video que la persona haya grabado.
+function separarLivePhotos(raiz) {
+  const f = raiz.c && raiz.c.get(CAT.fotos), v = f && f.c && f.c.get('Videos'), i = f && f.c && f.c.get('Fotos');
+  if (!v || !v.c || !i || !i.c) return;
+  const base = n => n.slice(0, n.lastIndexOf('.'));
+  const fotos = new Set([...i.c.keys()].map(base));
+  for (const [n, nd] of [...v.c]) {
+    if (extension(n) !== 'mov' || !fotos.has(base(n))) continue;
+    v.c.delete(n); v.s -= nd.s; v.k--;
+    const l = hijo(f, 'Live Photos (parte en video)');
+    if (!l.c) l.c = new Map();
+    l.c.set(n, nd); l.s += nd.s; l.k++;
+  }
+}
+function terminar(ctx, disp, modo, usado, nombreResto) {
+  nombrarApps(ctx);
+  separarLivePhotos(ctx.raiz);
+  const visto = ctx.raiz.s;
+  const resto = usado - visto;
+  if (resto > Math.max(usado * 0.005, 5e7)) agregar(ctx.raiz, [nombreResto], resto);
+  const root = compactar(ctx.raiz);
+  const claves = Object.fromEntries(Object.entries(CAT).map(([k, v]) => [v, k]));
+  for (const h of root.c || []) h.cat = claves[h.n] || 'resto';
+  const avisos = [];
+  const datos = (root.c || []).find(h => h.cat === 'datos');
+  const atasc = datos && (datos.c || []).find(h => h.n === 'Caché borrada sin eliminar');
+  if (atasc && atasc.s > 5e8) avisos.push({ t: 'atascada', s: atasc.s, de: atasc.c && atasc.c[0] ? atasc.c[0].n : '' });
+  return { modo, disp, root, avisos, visto, usado: Math.max(usado, visto), omitidas: ctx.omitidas, filas: ctx.filas };
+}
+
+// ---------- modo rápido (datos que entrega el programa por USB) ----------
+function construirUSB(d) {
+  const ctx = contexto();
+  // La sincronización con iCloud guarda una copia de cada foto. Son las mismas del carrete y el iPhone no las cuenta en su total.
+  const originales = new Map();
+  for (const [ruta, , exacto] of d.files) if (ruta.startsWith('/DCIM/')) originales.set(exacto, (originales.get(exacto) || 0) + 1);
+  let copias = 0;
+  for (const [ruta, tam, exacto] of d.files) {
+    ctx.filas++;
+    if (ruta.startsWith('/PhotoData/CPL/storage/') && originales.get(exacto) > 0) { originales.set(exacto, originales.get(exacto) - 1); copias += tam; continue; }
+    if (tam > 0) agregar(ctx.raiz, clasificar('/private/var/mobile/Media' + ruta, ctx), tam);
+  }
+  for (const a of d.apps) {
+    const n = APPS_APPLE[a.id] || a.name;
+    if (a.app > 0) agregar(ctx.raiz, [CAT.apps, n, 'App'], a.app);
+    if (a.data > 0) agregar(ctx.raiz, [CAT.apps, n, 'Datos y documentos'], a.data);
+  }
+  ctx.omitidas = d.skipped || 0;
+  const usado = d.device.total ? d.device.total - (d.device.free || 0) : 0;
+  const ios = d.device.disk && d.device.disk.TotalSystemCapacity;
+  if (ios > 0) agregar(ctx.raiz, [CAT.ios], ios);
+  const r = terminar(ctx, d.device, 'usb', usado, ios > 0 ? 'Datos del sistema y otros' : 'iOS y datos del sistema');
+  if (copias > 1e8) r.avisos.push({ t: 'copias', s: copias });
+  return r;
+}
+
+// ---------- modo completo (informe FilesystemMeta de Apple) ----------
+class Lector {
+  constructor(it) { this.it = it[Symbol.asyncIterator] ? it[Symbol.asyncIterator]() : it; this.buf = new Uint8Array(0); this.fin = false; }
+  async llenar(n) {
+    while (this.buf.length < n && !this.fin) {
+      const r = await this.it.next();
+      if (r.done) { this.fin = true; break; }
+      if (!this.buf.length) this.buf = r.value;
+      else { const b = new Uint8Array(this.buf.length + r.value.length); b.set(this.buf); b.set(r.value, this.buf.length); this.buf = b; }
+    }
+    return this.buf.length >= n;
+  }
+  async leer(n) { await this.llenar(n); const r = this.buf.subarray(0, n); this.buf = this.buf.subarray(n); return r; }
+  async *tomar(n) {
+    while (n > 0) {
+      if (!this.buf.length && !(await this.llenar(1))) throw new Error('El archivo está cortado: vuelve a copiarlo.');
+      const r = this.buf.subarray(0, Math.min(n, this.buf.length));
+      this.buf = this.buf.subarray(r.length); n -= r.length;
+      yield r;
+    }
+  }
+  async *todo() { while (this.buf.length || await this.llenar(1)) { const r = this.buf; this.buf = new Uint8Array(0); yield r; } }
+}
+async function* deStream(s) { const l = s.getReader(); for (;;) { const r = await l.read(); if (r.done) return; yield r.value; } }
+function gunzip(it) {
+  const s = new ReadableStream({ async pull(c) { const r = await it.next(); if (r.done) c.close(); else c.enqueue(r.value); } });
+  return deStream(s.pipeThrough(new DecompressionStream('gzip')));
+}
+const texto = b => new TextDecoder().decode(b).replace(/\0[\s\S]*$/, '');
+
+async function leerTar(L, ctx) {
+  let largo = null;
+  while (await L.llenar(512)) {
+    const h = (await L.leer(512)).slice();
+    if (h.every(x => x === 0)) break;
+    const tam = h[124] & 128 ? h.subarray(125, 136).reduce((t, x) => t * 256 + x, 0) : parseInt(texto(h.subarray(124, 136)).trim() || '0', 8);
+    if (!Number.isFinite(tam)) throw new Error('El archivo .tar está dañado.');
+    const tipo = String.fromCharCode(h[156] || 48);
+    const pre = texto(h.subarray(257, 263)).startsWith('ustar') ? texto(h.subarray(345, 500)) : '';
+    let nombre = largo || (pre ? pre + '/' : '') + texto(h.subarray(0, 100));
+    const relleno = (512 - tam % 512) % 512;
+    if (tipo === 'L' || tipo === 'x') {
+      const t = new TextDecoder().decode((await L.leer(tam)).slice());
+      largo = tipo === 'L' ? t.replace(/\0+$/, '') : (/\d+ path=([^\n]+)\n/.exec(t) || [])[1] || largo;
+      await L.leer(relleno);
+      continue;
+    }
+    largo = null;
+    const cuerpo = L.tomar(tam);
+    if (tipo === '0' && tam) await procesar(cuerpo, nombre, ctx);
+    for await (const _ of cuerpo) { /* descarta lo que no se leyó */ }
+    await L.leer(relleno);
+  }
+}
+async function leerListado(it, ctx) {
+  ctx.listados++;
+  const dec = new TextDecoder();
+  let cola = '', cRuta = -1, cTam = 0;
+  const fila = l => {
+    if (!l) return;
+    if (cRuta < 0) {
+      const c = l.split('\t');
+      const u = /^used/i.test(c[0]) && Number((c[1] || '').trim());
+      if (u) { ctx.usado += u; return; }
+      const r = c.findIndex(x => x[0] === '/');          // columna 9 en iOS 18, 13 en iOS 27
+      if (r < 1) return;
+      const t = c.findIndex((x, i) => i < r && /^\d+$/.test(x.trim()));
+      if (t < 0) return;
+      cRuta = r; cTam = t;
+    }
+    let i = 0, tam = 0;
+    for (let c = 0; c < cRuta; c++) {
+      const j = l.indexOf('\t', i);
+      if (j < 0) { ctx.omitidas++; return; }
+      if (c === cTam) tam = +l.slice(i, j);
+      i = j + 1;
+    }
+    if (l[i] !== '/' || !(tam >= 0)) { ctx.omitidas++; return; }
+    const f = l.indexOf('\t', i);
+    ctx.filas++;
+    if (tam) agregar(ctx.raiz, clasificar(f < 0 ? l.slice(i) : l.slice(i, f), ctx), tam);
+  };
+  for await (const b of it) {
+    const t = cola + dec.decode(b, { stream: true });
+    let i = 0, j;
+    while ((j = t.indexOf('\n', i)) >= 0) { fila(t.slice(i, j)); i = j + 1; }
+    cola = t.slice(i);
+  }
+  fila(cola + dec.decode());
+}
+async function procesar(it, nombre, ctx) {
+  const L = new Lector(it);
+  await L.llenar(512);
+  const b = L.buf;
+  if (b[0] === 0x1f && b[1] === 0x8b) return procesar(gunzip(L.todo()), nombre.replace(/\.gz$/i, ''), ctx);
+  if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 3) throw new Error('Es un .zip: descomprímelo y arrastra la carpeta que sale.');
+  if (b.length >= 512 && texto(b.subarray(257, 262)) === 'ustar') return leerTar(L, ctx);
+  if (/\.fslisting$/i.test(nombre)) return leerListado(L.todo(), ctx);
+  ctx.ignorados.push(nombre);
+}
+async function construirInforme(fuentes, apps, disp) {      // fuentes: [{nombre, it}]
+  const ctx = contexto(apps);
+  for (const f of fuentes) await procesar(f.it, f.nombre, ctx);
+  if (!ctx.listados) throw new Error('Aquí no hay un informe de Apple. El archivo empieza con "FilesystemMeta".' + (ctx.ignorados.length ? ` Dentro encontré: ${ctx.ignorados.slice(0, 5).join(', ')}` : ''));
+  if (!ctx.raiz.k) throw new Error('El informe no trae archivos en un formato que yo entienda.');
+  return terminar(ctx, disp || {}, 'informe', ctx.usado, CAT.resto);
+}
+</script>
+<script id="ui">
+'use strict';
+const $ = s => document.querySelector(s);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const CLAVE = new URLSearchParams(location.search).get('k');       // solo existe si la página la abrió el programa
+const api = (r, o = {}) => fetch('/api/' + r, { ...o, headers: { 'X-Clave': CLAVE } });
+const peso = b => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 999.5 && i < 4) { b /= 1000; i++; } return b.toLocaleString('es', { maximumFractionDigits: i < 2 || b >= 100 ? 0 : 1 }) + ' ' + u[i]; };
+const pct = (a, b) => { const p = b ? a / b * 100 : 0; return (p > 0 && p < 0.1 ? '<0,1' : p.toLocaleString('es', { maximumFractionDigits: 1 })) + ' %'; };
+
+// ---------- colores ----------
+const lienzo = $('#mapa'), cx = lienzo.getContext('2d');
+let tema = {};
+function leerTema() {
+  const c = getComputedStyle(document.documentElement);
+  for (const v of ['fondo', 'tinta', 'suave', 'fotos', 'video', 'apps', 'datos', 'ios', 'otros', 'resto']) tema[v] = c.getPropertyValue('--' + v).trim();
+}
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mezcla = (a, b, t) => '#' + rgb(a).map((x, i) => Math.round(x + (rgb(b)[i] - x) * t).toString(16).padStart(2, '0')).join('');
+const lum = h => { const [r, g, b] = rgb(h).map(x => { x /= 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+const tintaSobre = h => { const l = lum(h); return 1.05 / (l + .05) > (l + .05) / .0597 ? '#ffffff' : '#191919'; };
+const colorDe = (cat, n) => cat === 'fotos' && (n === 'Videos' || n.startsWith('Live Photos') || esVideo(n)) ? tema.video : tema[cat];
+
+// ---------- cuadrados ----------
+let res = null, pila = [], rects = [], encima = null, vista = 'dentro';
+function cuadrar(items, x, y, w, h, poner) {
+  let total = items.reduce((t, i) => t + i.s, 0), i = 0;
+  while (i < items.length && w > 0 && h > 0 && total > 0) {
+    const lado = Math.min(w, h), k = w * h / total;
+    let fila = 0, peor = Infinity, j = i;
+    for (; j < items.length; j++) {
+      const f = fila + items[j].s, a = f * k, g = a / lado;
+      const p = Math.max(items[i].s * k / g / g, g * g / (items[j].s * k));
+      if (p > peor) break;
+      fila = f; peor = p;
+    }
+    const g = fila * k / lado;
+    let d = 0;
+    for (; i < j; i++) {
+      const l = items[i].s * k / g;
+      if (w >= h) poner(items[i], x, y + d, g, l); else poner(items[i], x + d, y, l, g);
+      d += l;
+    }
+    if (w >= h) { x += g; w -= g; } else { y += g; h -= g; }
+    total -= fila;
+  }
+}
+function ubicar(nodo, padre, cat, x, y, w, h, prof) {
+  cuadrar(nodo.c, x, y, w, h, (n, a, b, c, d) => {
+    const m = Math.min(1, c * .1, d * .1);               // la separación se achica con el cuadro: si no, los chicos desaparecen
+    a += m; b += m; c -= 2 * m; d -= 2 * m;
+    if (c < .5 || d < .5) return;
+    const r = { n, padre, cat: n.cat || cat, x: a, y: b, w: c, h: d, grupo: false };
+    rects.push(r);
+    if (n.c && c > 64 && d > 44 && prof < 6) { r.grupo = true; ubicar(n, r, r.cat, a + 2, b + 20, c - 4, d - 22, prof + 1); }
+  });
+}
+function recortar(t, w) {
+  if (cx.measureText(t).width <= w) return t;
+  let a = 0, b = t.length;
+  while (a < b) { const m = (a + b + 1) >> 1; if (cx.measureText(t.slice(0, m) + '…').width <= w) a = m; else b = m - 1; }
+  return a > 2 ? t.slice(0, a) + '…' : '';
+}
+const nombreCorto = r => r.n.n.slice(r.n.n.lastIndexOf('/') + 1);
+function dibujar() {
+  const caja = lienzo.parentElement.getBoundingClientRect(), d = devicePixelRatio || 1;
+  const w = Math.floor(caja.width), h = Math.floor(caja.height);
+  if (lienzo.width !== w * d || lienzo.height !== h * d) { lienzo.width = w * d; lienzo.height = h * d; lienzo.style.width = w + 'px'; lienzo.style.height = h + 'px'; }
+  const act = pila.at(-1);
+  rects = [];
+  if (act.c) ubicar(act, null, act.cat || pila.map(p => p.cat).filter(Boolean).at(-1), 0, 0, w, h, 0);
+  pintar();
+}
+function pintar() {
+  const d = devicePixelRatio || 1;
+  cx.setTransform(d, 0, 0, d, 0, 0);
+  cx.fillStyle = tema.fondo; cx.fillRect(0, 0, lienzo.width, lienzo.height);
+  cx.textBaseline = 'alphabetic';
+  for (const r of rects) {
+    const base = colorDe(r.cat, r.n.n), col = r.grupo ? mezcla(base, tema.fondo, .72) : base;
+    cx.fillStyle = col;
+    cx.beginPath(); cx.roundRect(r.x, r.y, r.w, r.h, Math.min(4, r.w / 4, r.h / 4)); cx.fill();
+    if (r.cat === 'resto' && !r.grupo) {
+      cx.save(); cx.clip(); cx.strokeStyle = mezcla(base, tema.fondo, .3); cx.lineWidth = 2;
+      cx.beginPath(); for (let i = -r.h; i < r.w; i += 12) { cx.moveTo(r.x + i, r.y + r.h); cx.lineTo(r.x + i + r.h, r.y); } cx.stroke(); cx.restore();
+    }
+    if (r.w < 44 || r.h < 18) continue;
+    const tinta = r.grupo ? tema.tinta : tintaSobre(col), nom = nombreCorto(r);
+    cx.fillStyle = tinta;
+    if (r.grupo) {
+      cx.font = '600 12px system-ui, sans-serif';
+      const p = peso(r.n.s), wp = cx.measureText(p).width, cabe = r.w > wp + 70;
+      cx.fillText(recortar(nom, r.w - 14 - (cabe ? wp + 8 : 0)), r.x + 7, r.y + 14);
+      if (cabe) { cx.font = '400 12px system-ui, sans-serif'; cx.fillText(p, r.x + r.w - 7 - cx.measureText(p).width, r.y + 14); }
+    } else {
+      const grande = r.w > 150 && r.h > 70;
+      cx.font = `600 ${grande ? 15 : 12}px system-ui, sans-serif`;
+      const t = recortar(nom, r.w - 14);
+      if (t) cx.fillText(t, r.x + 7, r.y + (grande ? 21 : 15));
+      if (t && r.h > 34) { cx.font = `400 ${grande ? 14 : 12}px system-ui, sans-serif`; const p = peso(r.n.s); if (cx.measureText(p).width < r.w - 12) cx.fillText(p, r.x + 7, r.y + (grande ? 40 : 30)); }
+    }
+  }
+  if (encima) for (const r of rects) if (r.n === encima) { cx.strokeStyle = tema.tinta; cx.lineWidth = 2; cx.beginPath(); cx.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 3); cx.stroke(); }
+}
+function enPunto(e) {
+  const b = lienzo.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+  for (let i = rects.length - 1; i >= 0; i--) { const r = rects[i]; if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r; }
+  return null;
+}
+const cadena = r => { const c = []; for (; r; r = r.padre) c.unshift(r); return c; };
+const nota = $('#nota');
+lienzo.addEventListener('pointermove', e => {
+  const r = enPunto(e);
+  if ((r && r.n) !== encima) { encima = r && r.n; pintar(); }
+  nota.hidden = !r;
+  if (!r) return;
+  nota.replaceChildren(
+    el('b', '', r.n.n), el('span', '', `${peso(r.n.s)} · ${pct(r.n.s, res.usado)} de lo ocupado`),
+    el('span', 'suave', [...pila.slice(1).map(p => p.n), ...cadena(r).slice(0, -1).map(c => c.n.n)].join(' › ')),
+    ...(r.n.k > 1 ? [el('span', 'suave', `${r.n.k.toLocaleString('es')} archivos`)] : []));
+  const b = nota.getBoundingClientRect();
+  nota.style.left = Math.max(8, Math.min(e.clientX + 14, innerWidth - b.width - 8)) + 'px';
+  nota.style.top = (e.clientY + 18 + b.height > innerHeight ? e.clientY - b.height - 10 : e.clientY + 18) + 'px';
+});
+lienzo.addEventListener('pointerleave', () => { nota.hidden = true; encima = null; if (res) pintar(); });
+lienzo.addEventListener('click', e => {
+  const r = enPunto(e);
+  if (!r) return;
+  // En el título de un grupo entra directo ahí; en cualquier otro punto baja un nivel.
+  const c = cadena(r), hasta = r.grupo ? c.length : 1;
+  if (c[0].n.c) entrar(...c.slice(0, hasta).map(x => x.n));
+});
+function entrar(...ns) { pila.push(...ns); mostrar(); }
+function subir() { if (pila.length > 1) { pila.pop(); mostrar(); } }
+addEventListener('keydown', e => { if (res && !$('#resultado').hidden && (e.key === 'Escape' || e.key === 'Backspace')) { e.preventDefault(); subir(); } });
+addEventListener('resize', () => { if (res) dibujar(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { leerTema(); if (res) mostrar(); });
+
+// ---------- resultado ----------
+function mostrar() {
+  nota.hidden = true; encima = null;
+  const act = pila.at(-1), cat = act.cat || pila.map(p => p.cat).filter(Boolean).at(-1);
+  $('#migas').replaceChildren(...pila.flatMap((p, i) => {
+    const b = el('button', '', p.n);
+    if (i === pila.length - 1) b.setAttribute('aria-current', 'location');
+    b.onclick = () => { pila.length = i + 1; mostrar(); };
+    return i ? [el('span', 'suave', '›'), b] : [b];
+  }), el('span', 'suave der', `${peso(act.s)} · ${act.k.toLocaleString('es')} elementos`));
+  let items = act.c || [];
+  if (vista === 'grandes') {
+    items = [];
+    const ir = (n, c, r) => { if (n.c) n.c.forEach(h => ir(h, h.cat || c, r ? r + ' › ' + n.n : n.n)); else if (!n.x && c !== 'resto') items.push({ ...n, cat: c, ruta: r, real: n }); };
+    ir({ ...act, n: '' }, cat, '');
+    items = items.sort((a, b) => b.s - a.s).slice(0, 100);
+  }
+  const max = items.length ? items[0].s : 1;
+  $('#lista').replaceChildren(...items.map(n => {
+    const li = el('li'), b = el(n.c ? 'button' : 'div', 'fila'), m = el('i', 'marca'), nom = el('span', 'nom', n.n);
+    m.style.background = colorDe(n.cat || cat, n.n);
+    if (n.ruta) nom.append(el('small', 'suave', n.ruta));
+    const barra = el('span', 'barra'), f = el('i'); f.style.width = n.s / max * 100 + '%'; f.style.background = m.style.background; barra.append(f);
+    b.append(m, nom, el('span', 'num', peso(n.s)), el('span', 'num suave', pct(n.s, act.s)), barra);
+    if (n.c) b.onclick = () => entrar(n);
+    b.onpointerenter = () => { encima = n.real || n; pintar(); };
+    b.onpointerleave = () => { encima = null; pintar(); };
+    li.append(b); return li;
+  }));
+  $('#lista').scrollTop = 0;
+  for (const b of document.querySelectorAll('[data-vista]')) b.setAttribute('aria-pressed', b.dataset.vista === vista);
+  dibujar();
+}
+for (const b of document.querySelectorAll('[data-vista]')) b.onclick = () => { vista = b.dataset.vista; mostrar(); };
+
+function abrir(r) {
+  res = r; pila = [r.root]; vista = 'dentro';
+  $('#inicio').hidden = true; $('#resultado').hidden = false; $('#otro').hidden = false;
+  const d = r.disp, total = d.total || r.usado, libre = d.total ? Math.max(0, total - r.usado) : 0;
+  $('#equipo').textContent = [d.name || 'iPhone', d.model, d.ios && 'iOS ' + d.ios].filter(Boolean).join(' · ');
+  $('#capacidad').textContent = d.total ? `${peso(r.usado)} ocupados de ${peso(total)} · ${peso(libre)} libres` : `${peso(r.usado)} ocupados`;
+  const partes = (r.root.c || []).map(h => ({ n: h.n, s: h.s, col: colorDe(h.cat, '') }));
+  if (libre) partes.push({ n: 'Libre', s: libre, col: 'transparent' });
+  $('#disco').replaceChildren(...partes.map(p => { const i = el('i'); i.style.flexGrow = p.s / total; i.style.background = p.col; i.title = `${p.n}: ${peso(p.s)}`; if (p.n === 'Libre') i.className = 'libre'; return i; }));
+  $('#leyenda').replaceChildren(...partes.map(p => { const s = el('span'), m = el('i', 'marca'); m.style.background = p.col; if (p.n === 'Libre') m.classList.add('libre'); s.append(m, `${p.n} `, el('b', '', peso(p.s))); return s; }));
+  const av = [];
+  if (r.ejemplo) av.push('Este es un ejemplo con datos inventados.');
+  for (const a of r.avisos) av.push(a.t === 'copias' ? `Tus fotos tienen además ${peso(a.s)} en copias para iCloud. No las sumo: son las mismas fotos, y la cifra que da el iPhone tampoco las cuenta.` : `Hay ${peso(a.s)} de caché borrada que iOS no ha eliminado${a.de ? ` (la mayor parte de ${a.de})` : ''}. Es un error conocido que Apple corrigió en iOS 26.1.`);
+  if (r.modo === 'usb' && !r.ejemplo) av.push('Por cable, iOS no deja ver el detalle del sistema: aparece como un solo bloque. Para abrirlo, usa el informe completo de Apple.');
+  $('#avisos').replaceChildren(...av.map(t => el('p', '', t)));
+  mostrar();
+}
+$('#otro').onclick = () => { res = null; $('#resultado').hidden = true; $('#inicio').hidden = false; $('#otro').hidden = true; $('#equipo').textContent = ''; };
+
+// ---------- trabajo pesado en un Worker ----------
+const ARNES = `
+onmessage = async e => {
+  const { tipo, data, files, url, clave, apps, disp, total } = e.data;
+  let leido = 0, ult = 0;
+  async function* contar(it) { for await (const b of it) { leido += b.length; if (Date.now() - ult > 150) { ult = Date.now(); postMessage({ prog: leido, total }); } yield b; } }
+  try {
+    let r;
+    if (tipo === 'usb') r = construirUSB(data);
+    else if (tipo === 'files') r = await construirInforme(files.map(f => ({ nombre: f.name, it: contar(deStream(f.stream())) })), apps, disp);
+    else { const q = await fetch(url, { headers: { 'X-Clave': clave } }); if (!q.ok) throw new Error(await q.text()); r = await construirInforme([{ nombre: 'informe', it: contar(deStream(q.body)) }], apps, disp); }
+    postMessage({ listo: r });
+  } catch (x) { postMessage({ error: x.message || String(x) }); }
+};`;
+function trabajar(msg) {
+  const w = new Worker(URL.createObjectURL(new Blob([$('#core').textContent, ARNES], { type: 'text/javascript' })));
+  progreso('Leyendo…');
+  w.onmessage = e => {
+    const m = e.data;
+    if (m.prog) return progreso(`Leyendo el informe: ${peso(m.prog)}${m.total ? ' de ' + peso(m.total) : ''}`, m.total && m.prog / m.total);
+    w.terminate(); progreso(null);
+    if (m.error) fallo(m.error); else abrir(m.listo);
+  };
+  w.onerror = e => { w.terminate(); progreso(null); fallo(e.message || 'No se pudo leer el archivo.'); };
+  w.postMessage(msg);
+}
+function progreso(t, f) { $('#progreso').hidden = t == null; if (t != null) { $('#progreso p').textContent = t; const p = $('#progreso progress'); if (f) p.value = Math.min(f, 1); else p.removeAttribute('value'); $('#error').hidden = true; } document.body.classList.toggle('ocupado', t != null); }
+function fallo(t) { $('#error').hidden = false; $('#error').textContent = t; }
+
+// ---------- archivo arrastrado ----------
+async function deEntrada(x) {
+  if (x.isFile) return [await new Promise((s, n) => x.file(s, n))];
+  const l = x.createReader(), sal = [];
+  for (;;) { const t = await new Promise((s, n) => l.readEntries(s, n)); if (!t.length) return sal; for (const y of t) sal.push(...await deEntrada(y)); }
+}
+const conArchivos = fs => { fs = [...fs]; if (fs.length) trabajar({ tipo: 'files', files: fs, apps: {}, disp: {}, total: fs.reduce((t, f) => t + f.size, 0) }); };
+$('#archivo').onchange = e => { conArchivos(e.target.files); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('#soltar').classList.add('sobre'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('#soltar').classList.remove('sobre'); });
+addEventListener('drop', async e => {
+  e.preventDefault(); $('#soltar').classList.remove('sobre');
+  const en = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean), sueltos = [...e.dataTransfer.files];
+  try { conArchivos(en.length ? (await Promise.all(en.map(deEntrada))).flat() : sueltos); } catch (x) { fallo('No pude leer lo que arrastraste.'); }
+});
+
+// ---------- cable (solo si la página la abrió el programa) ----------
+const ESTADOS = {
+  buscando: ['Buscando el iPhone…', ''],
+  servicio: ['Falta el servicio USB de Apple', { linux: 'Instala usbmuxd (en Arch: sudo pacman -S usbmuxd) y vuelve a conectar el iPhone.', win32: 'Instala "Dispositivos Apple" desde Microsoft Store, o iTunes, y vuelve a conectar el iPhone.' }],
+  nada: ['Conecta el iPhone con el cable', 'Desbloquéalo para que el equipo lo reconozca.'],
+  conectando: ['Conectando…', ''],
+  confiar: ['Toca "Confiar" en el iPhone', 'Te va a pedir el código de desbloqueo.'],
+  bloqueado: ['Desbloquea el iPhone', 'Está conectado, pero con la pantalla bloqueada.'],
+  rechazado: ['El iPhone no dio permiso', 'Desconéctalo, vuelve a conectarlo y toca "Confiar".'],
+  error: ['No pude conectarme al iPhone', ''],
+};
+let ultimo = '';
+async function vigilar() {
+  if (res || document.body.classList.contains('ocupado')) return;
+  let d;
+  try { const r = await api('device'); if (!r.ok) throw 0; d = await r.json(); } catch { d = { state: 'error', error: 'El programa se cerró. Vuelve a abrirlo.' }; }
+  if (JSON.stringify(d) === ultimo) return;
+  ultimo = JSON.stringify(d);
+  const listo = d.state === 'listo', [t, s] = listo ? [d.info.name, [d.info.model, 'iOS ' + d.info.ios, peso(d.info.total)].join(' · ')] : ESTADOS[d.state];
+  $('#cable h2').textContent = t;
+  $('#cable .estado').textContent = d.error || (typeof s === 'string' ? s : s[d.os] || 'Reinicia el equipo y vuelve a conectar el iPhone.');
+  $('#rapido').disabled = $('#buscar').disabled = !listo;
+  if (!listo) $('#informes').replaceChildren();
+}
+async function rapido() {
+  progreso('Pidiendo la lista de apps…');
+  try {
+    let r = await api('scan', { method: 'POST' });
+    for (;;) {
+      if (!r.ok) throw new Error(await r.text());
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      if (d.result) return trabajar({ tipo: 'usb', data: d.result });
+      progreso(d.files ? `Revisando fotos y archivos: ${d.files.toLocaleString('es')} (${peso(d.bytes)})` : 'Pidiendo la lista de apps…');
+      await new Promise(s => setTimeout(s, 400));
+      r = await api('scan');
+    }
+  } catch (x) { progreso(null); fallo(x.message); }
+}
+async function informes() {
+  progreso('Buscando informes en el iPhone…');
+  try {
+    const r = await api('reports'); if (!r.ok) throw new Error(await r.text());
+    const d = await r.json(); progreso(null);
+    $('#informes').replaceChildren(...(d.reports.length ? d.reports.map(i => {
+      const b = el('button', 'sec', `Abrir el del ${new Date(i.date * 1000).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })} (${peso(i.size)})`);
+      b.onclick = () => trabajar({ tipo: 'url', url: new URL('/api/report?name=' + encodeURIComponent(i.name), location).href, clave: CLAVE, apps: d.apps, disp: d.device, total: i.size });
+      return b;
+    }) : [el('p', 'suave', 'Todavía no hay ninguno. Sigue los pasos de abajo para crearlo.')]));
+  } catch (x) { progreso(null); fallo(x.message); }
+}
+if (CLAVE) { $('#cable').hidden = false; document.body.classList.add('programa'); $('#rapido').onclick = rapido; $('#buscar').onclick = informes; vigilar(); setInterval(vigilar, 1500); }
+
+// ---------- ejemplo inventado ----------
+$('#ejemplo').onclick = () => {
+  let sem = 7; const az = () => (sem = sem * 16807 % 2147483647) / 2147483647;
+  const M = 1e6, ctx = contexto(), pon = (r, s) => agregar(ctx.raiz, clasificar(r, ctx), Math.round(s)), foto = '/private/var/mobile/Media/DCIM/';
+  for (let i = 0; i < 1800; i++) { const f = `${foto}${100 + (i / 900 | 0)}APPLE/IMG_${String(i).padStart(4, '0')}`; pon(f + '.HEIC', (1 + az() * 4) * M); if (i % 5 === 0) pon(f + '.MOV', (2 + az() * 3) * M); if (i % 23 === 0) pon(f + 'V.MOV', (30 + az() ** 4 * 2400) * M); }
+  for (let i = 0; i < 60; i++) pon(`/private/var/mobile/Media/PhotoData/Thumbnails/V2/${i}.ithmb`, 40 * M);
+  for (const [n, a, d] of [['WhatsApp', 210, 9800], ['Spotify', 190, 5200], ['Instagram', 310, 2600], ['TikTok', 420, 3900], ['YouTube', 280, 1500], ['Genshin Impact', 3900, 16500], ['Telegram', 180, 2100], ['Google Maps', 260, 900], ['Netflix', 120, 3100], ['Duolingo', 160, 340], ['Banco', 140, 90]]) {
+    agregar(ctx.raiz, [CAT.apps, n, 'App'], a * M);
+    for (let q = d, i = 0; q > 1; i++) { const t = i > 30 ? q : q * (.08 + az() * .3); agregar(ctx.raiz, [CAT.apps, n, 'Datos', ['Documents', 'Library/Caches', 'Library/Application Support'][i % 3], `archivo-${i}.db`], t * M); q -= t; }
+  }
+  for (const [n, t] of [['MobileAsset/AssetsV2/voces.asset', 3100], ['MobileAsset/AssetsV2/modelos.asset', 5400], ['mobile/Library/Caches/com.apple.Safari', 640], ['mobile/Library/Spotlight/indice.db', 2300], ['db/diagnostics/Persist', 820], ['db/uuidtext/datos', 410], ['mobile/Library/Health/healthdb.sqlite', 380]]) pon('/private/var/' + n, t * M);
+  for (let i = 0; i < 60; i++) pon(`/private/var/mobile/Library/Caches/com.apple.cache_delete/x.discardedCaches/${i}/com.ejemplo.fotos/cache.bin`, 75 * M);
+  for (const [n, t] of [['System/Cryptexes/OS', 5200], ['System/Library/Caches', 3900], ['System/Library/Frameworks', 1700], ['Applications/varias', 900]]) pon('/' + n, t * M);
+  for (const [n, t] of [['Downloads/pelicula.mkv', 1900], ['Recordings/clase.m4a', 160], ['Books/manual.pdf', 85]]) pon('/private/var/mobile/Media/' + n, t * M);
+  const r = terminar(ctx, { name: 'iPhone de ejemplo', model: 'iPhone 15', ios: '18.5', total: 256e9 }, 'informe', 0, CAT.resto);
+  r.ejemplo = true; abrir(r);
+};
+leerTema();
+</script>
+</body>
+</html>
