@@ -18,7 +18,8 @@ next to a list with the same data.
 
 ### Requirement: Scan over the cable
 The program SHALL read a connected iPhone and show each photo and video, the size of each app and of its data,
-iOS, and the rest as one block. iOS does not show more than that over the cable.
+iOS, and the rest as one block. iOS does not show more than that over the cable. Data that an app shares with its
+extensions, like the chats of WhatsApp, is not in the size that iOS gives, so it is part of the rest.
 
 #### Scenario: Scan
 - **WHEN** the iPhone is unlocked, trusts the computer and the scan is started
@@ -32,13 +33,21 @@ iOS, and the rest as one block. iOS does not show more than that over the cable.
 - **WHEN** the connection is lost in the middle of a scan
 - **THEN** the scan ends with an error that says to check the cable, instead of waiting forever
 
-### Requirement: Photos counted once
-The scan over the cable SHALL leave out the copies that iCloud sync keeps in `PhotoData/CPL` when they are the same
-size in bytes as a photo in the camera roll. They are the same photos, and the iPhone does not count them in its own total.
+### Requirement: Space counted once
+Both modes SHALL leave out the copies that iCloud sync keeps in `PhotoData/CPL` when they are the same size in bytes as a
+photo in the camera roll. They share their space with the photo: a real report adds up to the used space only without them.
 
 #### Scenario: Copy of a photo
 - **WHEN** a video of 8 GB in the camera roll also has a copy for iCloud
 - **THEN** 8 GB are added, not 16, and the page says how much was left out
+
+#### Scenario: File listed under two names
+- **WHEN** a report lists two paths with the same inode in the same volume
+- **THEN** its space is added once
+
+#### Scenario: Total of a report
+- **WHEN** a report from iOS 27 is opened
+- **THEN** the used and free space are the ones the report gives, and what its files do not explain is shown as "No detail"
 
 ### Requirement: Full report from Apple
 The page SHALL read Apple's "Disk Space Diagnostics" report (FilesystemMeta) and show every file in it, with those of

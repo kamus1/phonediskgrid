@@ -1,0 +1,9 @@
+- [x] The page opens Apple's report on its own and draws the map
+- [x] The program scans over the cable (tried on Linux with an iPhone 13, iOS 27.2.1)
+  - Adding `PhotoData/CPL` to the photos gave 50 GB instead of 27; sizes in blocks match by chance, only bytes work
+- [x] Both test suites pass
+- [x] A real report opens, and its total matches the used space without counting photos twice (iOS 27.2.1: 107.65 GB listed, 107.74 GB used)
+  - The first try gave 135 GB: 22.9 were copies for iCloud and 4.8 were files listed under two names
+- [x] Photos and System Data compared with Settings > General > iPhone Storage
+  - Settings shows less (photos 23.63 GB, not 27.19) because it leaves out what iOS can free by itself; `SpaceAttributionSnapshot.plist` in the report has that part, 3.56 GB for photos
+- [ ] By hand: the program works on Windows and on Mac

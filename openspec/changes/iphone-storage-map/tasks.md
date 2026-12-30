@@ -1,8 +1,0 @@
-- [x] The page opens Apple's report on its own and draws the map
-  - Only tried with invented reports: the format comes from one article and one comment, not from Apple
-- [x] The program scans over the cable (tried on Linux with an iPhone 13, iOS 27.2.1)
-  - Adding `PhotoData/CPL` to the photos gave 50 GB instead of 27; sizes in blocks match by chance, only bytes work
-- [x] Both test suites pass
-- [ ] A real report opens, and its total matches the used space without counting photos twice
-- [ ] By hand: Photos and System Data agree with Settings > General > iPhone Storage
-- [ ] By hand: the program works on Windows and on Mac

@@ -140,7 +140,7 @@ function compact(nd) {
 }
 
 // ---------- from a path on the iPhone to a place in the tree ----------
-const newContext = (apps = {}) => ({ root: node('iPhone'), apps, bundle: new Map(), hints: new Map(), used: 0, rows: 0, skipped: 0, listings: 0, ignored: [] });
+const newContext = (apps = {}) => ({ root: node('iPhone'), apps, bundle: new Map(), hints: new Map(), used: 0, total: 0, free: 0, biggest: 0, originals: new Map(), copies: [], copied: 0, rows: 0, skipped: 0, listings: 0, ignored: [] });
 
 // App folders are named with a UUID. Without the cable, the app is guessed from typical files inside.
 function hint(ctx, uuid, inside) {
@@ -234,7 +234,23 @@ function splitLivePhotos(root) {
     l.c.set(n, nd); l.s += nd.s; l.k++;
   }
 }
+// iCloud sync keeps a copy of each photo that shares its space with the original: counting both would double the photos.
+// A photo that is only in iCloud takes no space, so its copy is not left out.
+const MEDIA = '/private/var/mobile/Media';
+function place(ctx, path, size, exact) {
+  if (!(size > 0)) return;
+  if (path.startsWith(MEDIA + '/PhotoData/CPL/storage/')) { ctx.copies.push([path, size, exact]); return; }
+  if (path.startsWith(MEDIA + '/DCIM/')) ctx.originals.set(exact, (ctx.originals.get(exact) || 0) + 1);
+  add(ctx.root, classify(path, ctx), size);
+}
+function settleCopies(ctx) {
+  for (const [path, size, exact] of ctx.copies) {
+    const n = ctx.originals.get(exact);
+    if (n > 0) { ctx.originals.set(exact, n - 1); ctx.copied += size; } else add(ctx.root, classify(path, ctx), size);
+  }
+}
 function finish(ctx, device, mode, used, restName) {
+  settleCopies(ctx);
   nameApps(ctx);
   splitLivePhotos(ctx.root);
   const seen = ctx.root.s;
@@ -247,21 +263,14 @@ function finish(ctx, device, mode, used, restName) {
   const system = (root.c || []).find(h => h.cat === 'system');
   const stuck = system && (system.c || []).find(h => h.n === 'Deleted cache not removed');
   if (stuck && stuck.s > 5e8) notices.push({ t: 'stuck', s: stuck.s, from: stuck.c && stuck.c[0] ? stuck.c[0].n : '' });
+  if (ctx.copied > 1e8) notices.push({ t: 'copies', s: ctx.copied });
   return { mode, device, root, notices, seen, used: Math.max(used, seen), skipped: ctx.skipped, rows: ctx.rows };
 }
 
 // ---------- quick mode (data that the program gives over USB) ----------
 function buildFromUsb(d) {
   const ctx = newContext();
-  // iCloud sync keeps a copy of each photo. They are the ones in the camera roll, and the iPhone does not count them in its total.
-  const originals = new Map();
-  for (const [path, , exact] of d.files) if (path.startsWith('/DCIM/')) originals.set(exact, (originals.get(exact) || 0) + 1);
-  let copies = 0;
-  for (const [path, size, exact] of d.files) {
-    ctx.rows++;
-    if (path.startsWith('/PhotoData/CPL/storage/') && originals.get(exact) > 0) { originals.set(exact, originals.get(exact) - 1); copies += size; continue; }
-    if (size > 0) add(ctx.root, classify('/private/var/mobile/Media' + path, ctx), size);
-  }
+  for (const [path, size, exact] of d.files) { ctx.rows++; place(ctx, MEDIA + path, size, exact); }
   for (const a of d.apps) {
     const n = APPLE_APPS[a.id] || a.name;
     if (a.app > 0) add(ctx.root, [CAT.apps, n, 'App'], a.app);
@@ -271,9 +280,7 @@ function buildFromUsb(d) {
   const used = d.device.total ? d.device.total - (d.device.free || 0) : 0;
   const ios = d.device.disk && d.device.disk.TotalSystemCapacity;
   if (ios > 0) add(ctx.root, [CAT.ios], ios);
-  const r = finish(ctx, d.device, 'usb', used, ios > 0 ? 'System Data and others' : 'iOS and System Data');
-  if (copies > 1e8) r.notices.push({ t: 'copies', s: copies });
-  return r;
+  return finish(ctx, d.device, 'usb', used, ios > 0 ? 'System Data and others' : 'iOS and System Data');
 }
 
 // ---------- full mode (Apple's FilesystemMeta report) ----------
@@ -333,30 +340,35 @@ async function readTar(L, ctx) {
 async function readListing(it, ctx) {
   ctx.listings++;
   const dec = new TextDecoder();
-  let tail = '', pathCol = -1, sizeCol = 0;
+  let tail = '', pathCol = -1, sizeCol = 0, exactCol = -1, inodeCol = -1;
+  const head = {}, inodes = new Set();
   const row = l => {
-    if (!l) return;
+    if (!l || l[0] === '<' || l[0] === '-') return;
     if (pathCol < 0) {
-      const c = l.split('\t');
-      const u = /^used/i.test(c[0]) && Number((c[1] || '').trim());
-      if (u) { ctx.used += u; return; }
+      const c = l.split('\t'), v = /^(total|used|free):/i.exec(c[0]);
+      if (v) { head[v[1].toLowerCase()] = Number(c[1]) || 0; return; }
+      if (c.includes('Path')) { exactCol = c.indexOf('File-Size'); inodeCol = c.indexOf('Inode-ID'); return; }
       const r = c.findIndex(x => x[0] === '/');          // column 9 in iOS 18, 13 in iOS 27
       if (r < 1) return;
       const t = c.findIndex((x, i) => i < r && /^\d+$/.test(x.trim()));
       if (t < 0) return;
       pathCol = r; sizeCol = t;
     }
-    let i = 0, size = 0;
+    let i = 0, size = 0, exact, inode;
     for (let c = 0; c < pathCol; c++) {
       const j = l.indexOf('\t', i);
       if (j < 0) { ctx.skipped++; return; }
       if (c === sizeCol) size = +l.slice(i, j);
+      else if (c === exactCol) exact = +l.slice(i, j);
+      else if (c === inodeCol) inode = +l.slice(Math.max(i, j - 15), j);   // system inodes do not fit in a Number: their last digits do
       i = j + 1;
     }
     if (l[i] !== '/' || !(size >= 0)) { ctx.skipped++; return; }
-    const f = l.indexOf('\t', i);
     ctx.rows++;
-    if (size) add(ctx.root, classify(f < 0 ? l.slice(i) : l.slice(i, f), ctx), size);
+    if (!size) return;
+    if (inode !== undefined) { if (inodes.has(inode)) return; inodes.add(inode); }   // the same file under another name
+    const f = l.indexOf('\t', i);
+    place(ctx, f < 0 ? l.slice(i) : l.slice(i, f), size, exact === undefined ? size : exact);
   };
   for await (const b of it) {
     const t = tail + dec.decode(b, { stream: true });
@@ -365,6 +377,8 @@ async function readListing(it, ctx) {
     tail = t.slice(i);
   }
   row(tail + dec.decode());
+  ctx.used += head.used || 0;
+  if (head.used > ctx.biggest) { ctx.biggest = head.used; ctx.total = head.total || 0; ctx.free = head.free || 0; }   // the volumes share one disk
 }
 async function readSource(it, name, ctx) {
   const L = new Reader(it);
@@ -381,7 +395,9 @@ async function buildFromReport(sources, apps, device) {      // sources: [{name,
   for (const f of sources) await readSource(f.it, f.name, ctx);
   if (!ctx.listings) throw new Error('There is no report from Apple here. Its file name starts with "FilesystemMeta".' + (ctx.ignored.length ? ` Found inside: ${ctx.ignored.slice(0, 5).join(', ')}` : ''));
   if (!ctx.root.k) throw new Error('The report has no files in a format that this page understands.');
-  return finish(ctx, device || {}, 'report', ctx.used, CAT.rest);
+  device = { ...device };
+  if (ctx.total) { device.total = device.total || ctx.total; device.free = ctx.free; }
+  return finish(ctx, device, 'report', ctx.total ? device.total - ctx.free : ctx.used, CAT.rest);
 }
 </script>
 <script id="ui">
@@ -568,8 +584,8 @@ function showResult(r) {
   $('#legend').replaceChildren(...parts.map(p => { const s = el('span'), m = el('i', 'swatch'); m.style.background = p.color; if (p.n === 'Free') m.classList.add('free'); s.append(m, `${p.n} `, el('b', '', fmt(p.s))); return s; }));
   const msgs = [];
   if (r.example) msgs.push('This is an example with made-up data.');
-  for (const a of r.notices) msgs.push(a.t === 'copies' ? `Your photos also have ${fmt(a.s)} in copies for iCloud. They are not added: they are the same photos, and the iPhone does not count them in its own figure either.` : `There are ${fmt(a.s)} of deleted cache that iOS has not removed${a.from ? ` (most of it from ${a.from})` : ''}. It is a known bug that Apple fixed in iOS 26.1.`);
-  if (r.mode === 'usb' && !r.example) msgs.push("Over the cable, iOS does not show what is inside System Data: it is a single block. To open it, use Apple's full report.");
+  for (const a of r.notices) msgs.push(a.t === 'copies' ? `Your photos also have ${fmt(a.s)} in copies for iCloud. They are not added, because they share their space with the photos.` : `There are ${fmt(a.s)} of deleted cache that iOS has not removed${a.from ? ` (most of it from ${a.from})` : ''}. It is a known bug that Apple fixed in iOS 26.1.`);
+  if (r.mode === 'usb' && !r.example) msgs.push("Over the cable, iOS does not show what is inside System Data, and it leaves part of some apps out of their size, like the chats of WhatsApp: all of that is in the grey block. To open it, use Apple's full report.");
   $('#notices').replaceChildren(...msgs.map(t => el('p', '', t)));
   show();
 }

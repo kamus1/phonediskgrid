@@ -75,6 +75,23 @@ test('cable mode: copies for iCloud are not counted twice, and iOS goes apart', 
   assert.equal(find(r.root, 'iOS').s, 8 * G);
   assert.equal(find(r.root, 'System Data and others').s, (80 - 18 - 8) * G);
 });
+test('a real iOS 27 layout: links and copies count once, and the totals are the ones of the report', async () => {
+  const G = 1e9, M = V + 'mobile/Media/';
+  const vol = (total, used, free, rows) => `Version:\t1023.40.3\nHashed:\tNO\nTotal:\t${total}\nUsed:\t${used}\nFree:\t${free}\n-----\nSize-On-Disk\tFile-Size\tCompression\tFS-Purgeable-Flags\tatime\tmtime\tbtime\tMode\tUID\tGID\tInode-ID\tFile-Flags\tPath\n-----\n<BEGIN>\n`
+    + rows.map(([p, disk, exact, inode]) => [disk, exact, '-', 0, 1, 1, 1, 33188, 501, 501, inode, 0, p].join('\t')).join('\n') + '\n<END>\n';
+  const user = vol(100 * G, 30 * G, 60 * G, [
+    [M + 'PhotoData/CPL/storage/filecache/a.mov', 8 * G, 7999999999, 11], [M + 'DCIM/100APPLE/A.MOV', 8 * G, 7999999999, 12],
+    [M + 'DCIM/100APPLE/CLOUD.HEIC', 0, 4999, 13], [M + 'PhotoData/CPL/storage/filecache/b.heic', 2 * G, 4999, 14],
+    [V + 'mobile/Library/x', 15 * G, 1, 15], [V + 'mobile/Library/y', 15 * G, 1, 15]]);
+  const sys = vol(100 * G, 9 * G, 60 * G, [['/usr/a', 5 * G, 1, '1152921500312421634'], ['/usr/b', 4 * G, 1, '1152921500312421635']]);
+  const r = await open('r.tgz', gzipSync(tar([['x/mobile.fslisting', user], ['x/sys.fslisting', sys]])));
+  assert.equal(r.seen, 34 * G);
+  assert.equal(find(r.root, 'Photos and videos').s, 10 * G, 'the copy of a photo that is only in iCloud does take space');
+  assert.deepEqual([r.used, r.device.total, r.device.free], [40 * G, 100 * G, 60 * G]);
+  assert.equal(find(r.root, 'No detail').s, 6 * G);
+  assert.deepEqual(r.notices, [{ t: 'copies', s: 8 * G }]);
+  assert.equal(r.skipped, 0);
+});
 test('a UUID in a system path is not taken for an app', () => {
   assert.equal(classify(`${V}containers/Data/System/${U1}/x`, newContext())[0], 'System Data');
   assert.equal(classify('/var/mobile/Media/DCIM/100APPLE/a.heic', newContext())[0], 'Photos and videos');
