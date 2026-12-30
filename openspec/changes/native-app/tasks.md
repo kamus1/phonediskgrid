@@ -1,0 +1,9 @@
+- [x] A window draws made-up data with the map, the list and the zoom, and its look is approved
+- [x] The window scans the iPhone by itself and gives the same numbers as the Python program (iPhone 13, iOS 27.2.1, on Linux)
+  - Reading the files and the apps at the same time takes 8 s instead of 12; almost all of it is iOS adding up the apps
+- [x] The window opens Apple's report, dropped on it or from the iPhone, with the same numbers as the page
+  - 6,677 folders and files compared with the page, name and size, with no difference
+  - Dropping a file does not work on Linux with Wayland, because the library of the window does not have it: there is a button to choose the file
+- [x] The Python program and the page are gone, and the README explains the executable
+- [ ] GitHub Actions builds one executable each for Windows, Mac and Linux
+- [ ] By hand: the executable opens and scans an iPhone on Windows and on Mac

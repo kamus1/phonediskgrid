@@ -1,0 +1,83 @@
+# Makes one file to open for each system. By hand, or with a version tag, which also publishes them.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runner: ubuntu-latest, file: iPhone-Storage-linux.tar.gz }
+          - { system: windows, runner: windows-latest, file: iPhone-Storage-windows.exe }
+          - { system: mac, runner: macos-latest, file: iPhone-Storage-mac.zip }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+      - name: Linux
+        if: matrix.system == 'linux'
+        run: |
+          cargo build --release --locked
+          tar -czf "${{ matrix.file }}" -C target/release iphone-storage
+
+      - name: Windows
+        if: matrix.system == 'windows'
+        env:
+          # Without this it would ask for a library that not every Windows has.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked
+          cp target/release/iphone-storage.exe "${{ matrix.file }}"
+
+      - name: Mac
+        if: matrix.system == 'mac'
+        run: |
+          targets="aarch64-apple-darwin x86_64-apple-darwin"
+          rustup target add $targets
+          for t in $targets; do cargo build --release --locked --target $t; done
+          app="iPhone Storage.app/Contents"
+          mkdir -p "$app/MacOS" "$app/Resources" icon.iconset
+          lipo -create -output "$app/MacOS/iphone-storage" target/*-apple-darwin/release/iphone-storage
+          for s in 16 32 128 256; do
+            sips -z $s $s assets/icon.png --out icon.iconset/icon_${s}x$s.png
+            sips -z $((s * 2)) $((s * 2)) assets/icon.png --out icon.iconset/icon_${s}x$s@2x.png
+          done
+          iconutil -c icns icon.iconset -o "$app/Resources/icon.icns"
+          cp assets/Info.plist "$app/Info.plist"
+          codesign --force --sign - "iPhone Storage.app"
+          ditto -c -k --keepParent "iPhone Storage.app" "${{ matrix.file }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.system }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" iPhone-Storage-* --title "$GITHUB_REF_NAME" --notes "See the README for how to open it on each system."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -1,0 +1,356 @@
+//! What takes up the space, as a tree. Nodes live in one list and point to each other by position.
+
+use crate::sort::{Branch, Details, Sorter, is_video};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Photos,
+    Video,
+    Apps,
+    System,
+    Ios,
+    Other,
+    Rest,
+}
+
+pub type Id = u32;
+
+pub struct Node {
+    pub name: String,
+    pub size: u64,
+    pub files: u32,
+    pub kind: Kind,
+    pub parent: Id,
+    /// The biggest first.
+    pub children: Vec<Id>,
+}
+
+pub struct Tree {
+    nodes: Vec<Node>,
+}
+
+pub const ROOT: Id = 0;
+
+impl std::ops::Index<Id> for Tree {
+    type Output = Node;
+    fn index(&self, id: Id) -> &Node {
+        &self.nodes[id as usize]
+    }
+}
+
+impl Tree {
+    pub fn new(groups: Vec<(&str, Kind, Branch)>) -> Self {
+        let mut me = Self { nodes: vec![] };
+        me.node("Everything".into(), 0, 0, Kind::Rest, ROOT);
+        for (name, kind, branch) in groups {
+            me.grow(name.into(), kind, branch, ROOT);
+        }
+        me.close(ROOT);
+        me
+    }
+
+    fn node(&mut self, name: String, size: u64, files: u32, kind: Kind, parent: Id) -> Id {
+        let id = self.nodes.len() as Id;
+        self.nodes.push(Node {
+            name,
+            size,
+            files,
+            kind,
+            parent,
+            children: vec![],
+        });
+        if id != ROOT {
+            self.nodes[parent as usize].children.push(id);
+        }
+        id
+    }
+
+    fn grow(&mut self, name: String, kind: Kind, branch: Branch, parent: Id) {
+        if branch.size == 0 {
+            return;
+        }
+        let video = name == "Videos" || name.starts_with("Live Photos") || is_video(&name);
+        let kind = if kind == Kind::Photos && video {
+            Kind::Video
+        } else {
+            kind
+        };
+        let id = self.node(name, branch.size, branch.files, kind, parent);
+        for (name, kid) in branch.kids {
+            self.grow(name, kind, kid, id);
+        }
+        if branch.small > 0 && !self[id].children.is_empty() {
+            let name = "Small files".to_owned();
+            self.node(name, branch.small, branch.small_files, kind, id);
+        }
+        self.close(id);
+    }
+
+    fn close(&mut self, id: Id) {
+        let mut children = std::mem::take(&mut self.nodes[id as usize].children);
+        // By name between equals: the same files always give the same map.
+        children.sort_by(|&a, &b| {
+            let (a, b) = (&self[a], &self[b]);
+            b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name))
+        });
+        if id == ROOT {
+            self.nodes[0].size = children.iter().map(|&c| self[c].size).sum();
+            self.nodes[0].files = children.iter().map(|&c| self[c].files).sum();
+        }
+        self.nodes[id as usize].children = children;
+    }
+
+    /// From the top down to `id`, both included.
+    pub fn path(&self, mut id: Id) -> Vec<Id> {
+        let mut path = vec![id];
+        while id != ROOT {
+            id = self[id].parent;
+            path.push(id);
+        }
+        path.reverse();
+        path
+    }
+
+    /// The step right below `from` on the way to `id`, if `id` is inside `from`.
+    pub fn step_towards(&self, from: Id, mut id: Id) -> Option<Id> {
+        while id != ROOT {
+            let parent = self[id].parent;
+            if parent == from {
+                return Some(id);
+            }
+            id = parent;
+        }
+        None
+    }
+
+    /// The biggest files inside `id`.
+    pub fn biggest(&self, id: Id, how_many: usize) -> Vec<Id> {
+        let (mut files, mut pending) = (vec![], vec![id]);
+        while let Some(n) = pending.pop() {
+            for &c in &self[n].children {
+                if !self[c].children.is_empty() {
+                    pending.push(c);
+                } else if self[c].kind != Kind::Rest && self[c].files == 1 {
+                    files.push(c);
+                }
+            }
+        }
+        let size = |&f: &Id| std::cmp::Reverse(self[f].size);
+        if files.len() > how_many {
+            files.select_nth_unstable_by_key(how_many, size);
+            files.truncate(how_many);
+        }
+        files.sort_by_key(size);
+        files
+    }
+}
+
+pub fn size_text(bytes: u64) -> String {
+    let (mut n, mut unit) = (bytes as f64, 0);
+    while n >= 999.5 && unit < 4 {
+        n /= 1000.0;
+        unit += 1;
+    }
+    let decimals = usize::from(unit >= 2 && n < 99.95);
+    let text = format!("{n:.decimals$}");
+    let text = text.strip_suffix(".0").unwrap_or(&text);
+    format!("{text} {}", ["B", "KB", "MB", "GB", "TB"][unit])
+}
+
+pub fn percent_text(part: u64, whole: u64) -> String {
+    let p = if whole == 0 {
+        0.0
+    } else {
+        part as f64 / whole as f64 * 100.0
+    };
+    if p > 0.0 && p < 0.1 {
+        return "<0.1%".into();
+    }
+    let text = format!("{p:.1}");
+    format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+pub fn count_text(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Cable,
+    Report,
+    Example,
+}
+
+/// Something worth telling about the space.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Notice {
+    /// Copies of photos for iCloud, that were not added.
+    Copies { size: u64 },
+    /// Deleted cache that iOS has not removed, and what it is mostly from.
+    Stuck { size: u64, from: String },
+}
+
+/// Everything there is to show.
+pub struct Phone {
+    pub name: String,
+    pub about: String,
+    /// The size of the disk, or 0 if it is not known.
+    pub total: u64,
+    pub used: u64,
+    pub source: Source,
+    pub notices: Vec<Notice>,
+    pub tree: Tree,
+}
+
+impl Phone {
+    /// Over the cable, each app counts as one or two items and not by its files.
+    pub fn files_text(&self, n: u32) -> String {
+        let name = match self.source {
+            Source::Cable => "items",
+            _ => "files",
+        };
+        format!("{} {name}", count_text(n))
+    }
+}
+
+/// Made-up data. `scale` repeats the photos to try the window with many files.
+pub fn example(scale: u32) -> Phone {
+    const M: f64 = 1e6;
+    let mut seed = 7u64;
+    let mut random = move || {
+        seed = seed * 16807 % 2147483647;
+        seed as f64 / 2147483647.0
+    };
+    let mut s = Sorter::default();
+    let mut put = |path: String, size: f64| s.file(&path, (size * M) as u64, (size * M) as u64);
+
+    for i in 0..1800 * scale {
+        let part = 1.0 / f64::from(scale);
+        let photo = format!(
+            "/private/var/mobile/Media/DCIM/{}APPLE/IMG_{i:04}",
+            100 + i / 900
+        );
+        put(format!("{photo}.HEIC"), (1.0 + random() * 4.0) * part);
+        if i % 5 == 0 {
+            put(format!("{photo}.MOV"), (2.0 + random() * 3.0) * part);
+        }
+        if i % 23 == 0 {
+            let size = 30.0 + random().powi(4) * 2400.0;
+            put(format!("{photo}V.MOV"), size * part);
+        }
+    }
+    for i in 0..60 {
+        let media = "/private/var/mobile/Media/PhotoData/Thumbnails/V2";
+        put(format!("{media}/{i}.ithmb"), 40.0);
+        let cache = "/private/var/mobile/Library/Caches/com.apple.cache_delete/x.discardedCaches";
+        put(format!("{cache}/{i}/com.example.photos/cache.bin"), 75.0);
+    }
+    for (path, size) in [
+        ("private/var/MobileAsset/AssetsV2/voices.asset", 3100.0),
+        ("private/var/MobileAsset/AssetsV2/models.asset", 5400.0),
+        ("private/var/mobile/Library/Caches/com.apple.Safari", 640.0),
+        ("private/var/mobile/Library/Spotlight/index.db", 2300.0),
+        ("private/var/db/diagnostics/Persist", 820.0),
+        ("private/var/db/uuidtext/data", 410.0),
+        ("private/var/mobile/Library/Health/healthdb.sqlite", 380.0),
+        ("System/Cryptexes/OS", 5200.0),
+        ("System/Library/Caches", 3900.0),
+        ("System/Library/Frameworks", 1700.0),
+        ("Applications/several", 900.0),
+        ("private/var/mobile/Media/Downloads/movie.mkv", 1900.0),
+        ("private/var/mobile/Media/Recordings/class.m4a", 160.0),
+        ("private/var/mobile/Media/Books/manual.pdf", 85.0),
+    ] {
+        put(format!("/{path}"), size);
+    }
+
+    for (i, (name, app, data)) in [
+        ("WhatsApp", 210.0, 9800.0),
+        ("Spotify", 190.0, 5200.0),
+        ("Instagram", 310.0, 2600.0),
+        ("TikTok", 420.0, 3900.0),
+        ("YouTube", 280.0, 1500.0),
+        ("Genshin Impact", 3900.0, 16500.0),
+        ("Telegram", 180.0, 2100.0),
+        ("Google Maps", 260.0, 900.0),
+        ("Netflix", 120.0, 3100.0),
+        ("Duolingo", 160.0, 340.0),
+        ("Bank", 140.0, 90.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uuid = format!("00000000-0000-0000-0000-{i:012}");
+        let folder = format!("/private/var/containers/Bundle/Application/{uuid}/{name}.app");
+        put(format!("{folder}/{name}"), app);
+        let (mut left, mut n) = (data, 0);
+        while left > 1.0 {
+            let size = if n > 30 {
+                left
+            } else {
+                left * (0.08 + random() * 0.3)
+            };
+            let place = ["Documents", "Library/Caches", "Library/Application Support"][n % 3];
+            let folder = format!("/private/var/mobile/Containers/Data/Application/{uuid}/{place}");
+            put(format!("{folder}/file-{n}.db"), size);
+            left -= size;
+            n += 1;
+        }
+    }
+
+    let about = Details {
+        name: "Example iPhone".into(),
+        model: "iPhone 15".into(),
+        ios: "18.5".into(),
+        total: 256_000_000_000,
+        ..Default::default()
+    };
+    s.finish(about, 0, "No detail", Source::Example)
+}
+
+#[cfg(test)]
+pub fn find<'a>(tree: &'a Tree, path: &[&str]) -> Option<&'a Node> {
+    let mut at = &tree[ROOT];
+    for name in path {
+        let next = at.children.iter().find(|&&c| tree[c].name == *name)?;
+        at = &tree[*next];
+    }
+    Some(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_add_up_and_the_biggest_goes_first() {
+        let t = example(1).tree;
+        assert!(t.nodes.len() > 2000);
+        for n in &t.nodes {
+            if !n.children.is_empty() {
+                let sum: u64 = n.children.iter().map(|&c| t[c].size).sum();
+                assert_eq!(n.size, sum, "{}", n.name);
+                assert!(n.children.is_sorted_by(|&a, &b| t[a].size >= t[b].size));
+            }
+        }
+    }
+
+    #[test]
+    fn texts() {
+        assert_eq!(size_text(999), "999 B");
+        assert_eq!(size_text(999_600), "1 MB");
+        assert_eq!(size_text(1_550_000_000), "1.6 GB");
+        assert_eq!(size_text(128_000_000_000), "128 GB");
+        assert_eq!(count_text(1_076_286), "1,076,286");
+        assert_eq!(percent_text(1, 100_000), "<0.1%");
+        assert_eq!(percent_text(1, 2), "50%");
+    }
+}

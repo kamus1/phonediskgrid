@@ -1,0 +1,146 @@
+//! Small pieces that the window is made of.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Color32, CursorIcon, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response, Role,
+    Sense, Stroke, StrokeKind, Theme, Ui, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
+};
+
+use crate::theme::{Palette, strong, text};
+
+/// Says what something is to those who cannot see it, and to the tests.
+pub fn describe(r: &Response, role: Role, name: &str) {
+    r.widget_info(|| WidgetInfo::labeled(role, true, name));
+}
+
+pub fn elided(painter: &Painter, words: &str, font: FontId, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(words.into(), font, Color32::PLACEHOLDER);
+    job.wrap = TextWrapping::truncate_at_width(width.max(1.0));
+    painter.layout_job(job)
+}
+
+pub fn margin(p: &Palette, left: i8, right: i8, top: i8, bottom: i8) -> Frame {
+    Frame::new().fill(p.surface).inner_margin(Margin {
+        left,
+        right,
+        top,
+        bottom,
+    })
+}
+
+/// A strip at the top of the window. When its content grows it takes one more frame to be drawn
+/// in full, and egui does not ask for it: without this, a blank strip stays until the mouse moves.
+pub fn top<R>(name: &str, frame: Frame, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let shown = egui::Panel::top(name)
+        .frame(frame)
+        .show_separator_line(false)
+        .show(ui, add);
+    let id = shown.response.id.with("tall");
+    let tall = shown.response.rect.height();
+    let before = ui.data_mut(|d| d.get_temp::<f32>(id));
+    if before != Some(tall) {
+        ui.data_mut(|d| d.insert_temp(id, tall));
+        ui.ctx().request_repaint();
+    }
+    shown.inner
+}
+
+/// A button with words. The `main` one of a place is filled.
+pub fn button(ui: &mut Ui, name: &str, main: bool, p: &Palette) -> Response {
+    let ink = if main { p.surface } else { p.ink };
+    let words = ui.painter().layout_no_wrap(name.into(), strong(13.0), ink);
+    let (rect, r) = ui.allocate_exact_size(words.size() + vec2(26.0, 15.0), Sense::click());
+    describe(&r, Role::Button, name);
+    let over = r.hovered() || r.has_focus();
+    if main {
+        let fill = if over {
+            p.ink.lerp_to_gamma(p.surface, 0.15)
+        } else {
+            p.ink
+        };
+        ui.painter().rect_filled(rect, 8, fill);
+    } else {
+        let fill = if over { p.panel } else { p.surface };
+        let line = Stroke::new(1.0, p.line);
+        ui.painter().rect(rect, 8, fill, line, StrokeKind::Inside);
+    }
+    ui.painter()
+        .galley(rect.center() - words.size() / 2.0, words, ink);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A line of a menu, with something small at its right.
+pub fn menu_row(ui: &mut Ui, name: &str, note: &str, p: &Palette) -> Response {
+    let words = ui.painter().layout_no_wrap(name.into(), text(13.5), p.ink);
+    let note = ui
+        .painter()
+        .layout_no_wrap(note.into(), text(12.5), p.muted);
+    let wide = (words.size().x + note.size().x + 46.0).max(ui.available_width());
+    let (rect, r) = ui.allocate_exact_size(vec2(wide, 32.0), Sense::click());
+    describe(&r, Role::Button, name);
+    if r.hovered() || r.has_focus() {
+        ui.painter().rect_filled(rect, 7, p.panel);
+    }
+    let y = rect.center().y;
+    let at = pos2(rect.left() + 10.0, y - words.size().y / 2.0);
+    ui.painter().galley(at, words, p.ink);
+    let at = pos2(rect.right() - 10.0 - note.size().x, y - note.size().y / 2.0);
+    ui.painter().galley(at, note, p.muted);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// How far something is. Without knowing it, a piece that goes from side to side.
+pub fn progress(ui: &mut Ui, wide: f32, done: Option<f32>, p: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(wide, 6.0), Sense::hover());
+    ui.painter().rect_filled(rect, 3, p.panel);
+    let (from, to) = match done {
+        Some(part) => (0.0, part.clamp(0.02, 1.0)),
+        None => {
+            ui.ctx().request_repaint();
+            let time = ui.input(|i| i.time) as f32;
+            let at = (time * 2.2).sin() * 0.5 + 0.5;
+            (at * 0.7, at * 0.7 + 0.3)
+        }
+    };
+    let x = |part: f32| rect.left() + rect.width() * part;
+    let bar = Rect::from_min_max(pos2(x(from), rect.top()), pos2(x(to), rect.bottom()));
+    ui.painter().rect_filled(bar, 3, p.ink);
+}
+
+/// Changes between light and dark.
+pub fn theme_button(ui: &mut Ui, p: &Palette) {
+    let dark = ui.theme() == Theme::Dark;
+    let (rect, r) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+    let name = if dark {
+        "Light colours"
+    } else {
+        "Dark colours"
+    };
+    describe(&r, Role::Button, name);
+    let over = r.hovered() || r.has_focus();
+    let back = if over { p.panel } else { p.surface };
+    ui.painter().rect_filled(rect, 8, back);
+    if dark {
+        sun(ui.painter(), rect.center(), p.ink);
+    } else {
+        ui.painter().circle_filled(rect.center(), 7.0, p.ink);
+        ui.painter()
+            .circle_filled(rect.center() + vec2(3.6, -2.8), 6.0, back);
+    }
+    let r = r.on_hover_cursor(CursorIcon::PointingHand);
+    if r.on_hover_text(name).clicked() {
+        let next = if dark { Theme::Light } else { Theme::Dark };
+        ui.ctx().set_theme(next);
+    }
+}
+
+fn sun(painter: &Painter, c: Pos2, color: Color32) {
+    painter.circle_stroke(c, 3.6, Stroke::new(1.6, color));
+    for i in 0..8 {
+        let d = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+        painter.line_segment([c + d * 6.2, c + d * 8.2], Stroke::new(1.6, color));
+    }
+}

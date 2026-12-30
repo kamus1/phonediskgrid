@@ -1,33 +1,35 @@
-# iPhone storage
+# iPhone Storage
 
 Shows what takes up the storage of an iPhone as coloured squares. It only reads: nothing is deleted or changed, and the data does not leave your computer.
 
 ## Use
 
-**With the cable (Linux, Windows and Mac):** install [uv](https://docs.astral.sh/uv/getting-started/installation/) and, in this folder, run:
+Open the program and plug the iPhone in. If the iPhone asks, tap "Trust". It scans by itself.
 
-    uv run iphone_treesize.py
+| System | File | The first time | What else it needs |
+|---|---|---|---|
+| Windows | `iPhone-Storage-windows.exe` | If Windows warns that it does not know the program: "More info", "Run anyway" | "Apple Devices" from the Microsoft Store, or iTunes |
+| Mac | `iPhone-Storage-mac.zip`: unpack it and open the app | If macOS blocks it: System Settings › Privacy & Security › "Open Anyway" | Nothing |
+| Linux | `iPhone-Storage-linux.tar.gz`: unpack it and open the program | | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
 
-It opens in the browser. Plug the iPhone in, unlock it and tap "Trust". To close the program: Ctrl+C.
+The warnings of the first time are because the program is not signed, which has to be paid for.
 
-| System | What else it needs |
-|---|---|
-| Linux | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
-| Windows | "Apple Devices" from the Microsoft Store, or iTunes |
-| Mac | Nothing |
+So far it has only been tried on Linux, with an iPhone 13 (iOS 27.2.1).
 
-So far it has only been tried on Linux.
-
-**Without installing anything:** open `web/index.html` and drop Apple's report on it. The steps to make one are on that page.
-
-## What each mode shows
+## What it shows
 
 - **Scan over the cable:** photos and videos one by one, and the size of each app and of its data. System Data is a single block, because iOS does not show more than that.
-- **Full report:** every file in Apple's "Disk Space Diagnostics" report, with those in System Data.
+- **Full report:** every file in Apple's "Disk Space Diagnostics" report, with those in System Data. The program explains how to make one, and opens it from the iPhone or from a file. On Windows and Mac it can also be dropped on the window.
 
-## Tests
+## Work on it
 
-    node --test tests/core.test.mjs
-    uv run --with pytest --with "pymobiledevice3>=11.84,<12" pytest -q tests
+It is written in Rust, and [egui](https://github.com/emilk/egui) draws the window.
 
-`tests/fake_iphone.py` runs the program with a simulated iPhone.
+    cargo run --release
+    cargo test
+
+With an iPhone plugged in, `cargo test -- --ignored --nocapture real_iphone` scans it and prints what it finds. With `SHOTS=<folder>`, `cargo test` also saves pictures of the window.
+
+The `Build` action makes the files for the three systems: by hand from GitHub, or with a tag like `v0.1.0`, which also publishes them.
+
+The font is [Inter](https://rsms.me/inter/), under the licence in `assets/Inter-LICENSE.txt`.

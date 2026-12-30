@@ -1,0 +1,41 @@
+// On Windows, no black console behind the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod map;
+mod models;
+mod phone;
+mod report;
+mod sort;
+mod theme;
+mod tree;
+mod viewer;
+mod widgets;
+#[cfg(test)]
+mod window_tests;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let mut window = egui::ViewportBuilder::default()
+        .with_app_id("iphone-storage")
+        .with_inner_size([1220.0, 800.0])
+        .with_min_inner_size([760.0, 480.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+        window = window.with_icon(icon);
+    }
+    let options = eframe::NativeOptions {
+        viewport: window,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "iPhone Storage",
+        options,
+        Box::new(|cc| {
+            theme::install(&cc.egui_ctx);
+            let ctx = cc.egui_ctx.clone();
+            let link = phone::Link::start(move || ctx.request_repaint());
+            Ok(Box::new(app::App::new(link)))
+        }),
+    )
+}
