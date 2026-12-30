@@ -8,88 +8,88 @@ import urllib.error
 import urllib.request
 
 import pytest
-from iphone_falso import AfcFalso, GestorFalso, TelefonoFalso, U, it, listado
+from fake_iphone import FakeAfc, FakeManager, FakePhone, U, it, listing
 
 
-def avance():
+def counts():
     return {"files": 0, "bytes": 0}
 
 
-def test_recorre_todo_y_no_cuenta_lo_que_esta_solo_en_icloud():
-    afc = AfcFalso({"/DCIM/100APPLE/a.heic": 1024, "/DCIM/100APPLE/icloud.heic": 9000, "/x.bin": 512, "/Priv/z": 5}, prohibidas=["/Priv"])
-    a = avance()
-    archivos, omitidos = asyncio.run(it.recorrer(afc, a))
-    assert sorted(archivos) == [["/DCIM/100APPLE/a.heic", 1024, 1024], ["/DCIM/100APPLE/icloud.heic", 0, 9000], ["/x.bin", 512, 512]]
-    assert omitidos == 1 and a == {"files": 3, "bytes": 1536}
+def test_walks_everything_and_does_not_count_what_is_only_in_icloud():
+    afc = FakeAfc({"/DCIM/100APPLE/a.heic": 1024, "/DCIM/100APPLE/icloud.heic": 9000, "/x.bin": 512, "/Priv/z": 5}, forbidden=["/Priv"])
+    a = counts()
+    files, skipped = asyncio.run(it.walk_media(afc, a))
+    assert sorted(files) == [["/DCIM/100APPLE/a.heic", 1024, 1024], ["/DCIM/100APPLE/icloud.heic", 0, 9000], ["/x.bin", 512, 512]]
+    assert skipped == 1 and a == {"files": 3, "bytes": 1536}
 
 
-def test_si_se_corta_el_cable_falla_en_vez_de_colgarse():
-    afc = AfcFalso({f"/d{i}/f{j}": 10 for i in range(20) for j in range(20)}, corte=50)
+def test_fails_instead_of_hanging_when_the_cable_is_pulled_out():
+    afc = FakeAfc({f"/d{i}/f{j}": 10 for i in range(20) for j in range(20)}, cut_after=50)
     with pytest.raises(ConnectionResetError):
-        asyncio.run(asyncio.wait_for(it.recorrer(afc, avance()), 5))
+        asyncio.run(asyncio.wait_for(it.walk_media(afc, counts()), 5))
 
 
-def test_carpetas_de_apps():
-    apps = {"net.w": {"CFBundleDisplayName": "\u200eW", "Path": f"/private/var/containers/Bundle/Application/{U[0]}/W.app", "GroupContainers": {"g": f"/x/{U[1].lower()}"}}, "sin": {}}
-    assert it.carpetas_apps(apps) == {U[0]: "W", U[1]: "W"}
+def test_app_folders():
+    apps = {"net.w": {"CFBundleDisplayName": "\u200eW", "Path": f"/private/var/containers/Bundle/Application/{U[0]}/W.app", "GroupContainers": {"g": f"/x/{U[1].lower()}"}}, "none": {}}
+    assert it.app_folders(apps) == {U[0]: "W", U[1]: "W"}
 
 
 @pytest.fixture
-def servidor(monkeypatch):
-    monkeypatch.setattr(it, "CrashReportsManager", GestorFalso)
-    s = it.iniciar(TelefonoFalso())
+def server(monkeypatch):
+    monkeypatch.setattr(it, "CrashReportsManager", FakeManager)
+    s = it.start(FakePhone())
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield s
     s.shutdown()
 
 
-def pide(s, ruta, metodo="GET", **cab):
-    r = urllib.request.Request(f"http://{s.host}{ruta}", method=metodo, headers={"X-Clave": s.clave, **cab})
+def ask(s, path, method="GET", **headers):
+    r = urllib.request.Request(f"http://{s.host}{path}", method=method, headers={"X-Key": s.key, **headers})
     return urllib.request.urlopen(r, timeout=10).read()
 
 
-@pytest.mark.parametrize("cab", [{"X-Clave": "mala"}, {"X-Clave": ""}, {"Host": "malo.com"}])
-def test_sin_clave_o_desde_otro_host_no_entrega_nada(servidor, cab):
-    for metodo, ruta in [("GET", "/api/device"), ("GET", "/api/reports"), ("GET", "/api/report?name=/x"), ("POST", "/api/scan")]:
+@pytest.mark.parametrize("headers", [{"X-Key": "wrong"}, {"X-Key": ""}, {"Host": "evil.com"}])
+def test_gives_nothing_without_the_key_or_for_another_host(server, headers):
+    for method, path in [("GET", "/api/device"), ("GET", "/api/reports"), ("GET", "/api/report?name=/x"), ("POST", "/api/scan")]:
         with pytest.raises(urllib.error.HTTPError) as e:
-            pide(servidor, ruta, metodo, **cab)
+            ask(server, path, method, **headers)
         assert e.value.code == 403
 
 
-def test_analisis_completo(servidor):
-    pide(servidor, "/api/scan", "POST")
+def test_whole_scan(server):
+    ask(server, "/api/scan", "POST")
     for _ in range(100):
-        d = json.loads(pide(servidor, "/api/scan"))
+        d = json.loads(ask(server, "/api/scan"))
         if d["result"]:
             break
         time.sleep(0.05)
     assert len(d["result"]["files"]) == 913 and d["error"] is None
 
 
-def test_baja_el_informe_guardado_como_carpeta(servidor):
-    t = tarfile.open(fileobj=io.BytesIO(pide(servidor, "/api/report?name=/FilesystemMeta-2026-12-30.fsmeta")))
+def test_downloads_a_report_stored_as_a_folder(server):
+    t = tarfile.open(fileobj=io.BytesIO(ask(server, "/api/report?name=/FilesystemMeta-2026-12-30.fsmeta")))
     n = "FilesystemMeta-2026-12-30.fsmeta/private_var_mobile-1.fslisting"
-    assert t.extractfile(n).read() == listado()
-    assert pide(servidor, "/api/report?name=/otro.ips") == b"x"
+    assert t.extractfile(n).read() == listing()
+    assert ask(server, "/api/report?name=/other.ips") == b"x"
 
 
-def test_informe_que_no_existe_da_error_claro(servidor):
+def test_missing_report_gives_a_clear_error(server):
     with pytest.raises(urllib.error.HTTPError) as e:
-        pide(servidor, "/api/report?name=/nada")
+        ask(server, "/api/report?name=/nothing")
     assert e.value.code == 500 and "iPhone" in e.value.read().decode()
 
 
-@pytest.mark.parametrize("sistema, instalado, estado", [("linux", None, "servicio"), ("linux", "/usr/bin/usbmuxd", "nada"), ("win32", None, "servicio")])
-def test_sin_usbmuxd_avisa(monkeypatch, sistema, instalado, estado):
-    monkeypatch.setattr(it.sys, "platform", sistema)
-    monkeypatch.setattr(it.shutil, "which", lambda *a, **k: instalado)
-    async def falla():
+@pytest.mark.parametrize("system, installed, state", [("linux", None, "no_service"), ("linux", "/usr/bin/usbmuxd", "none"), ("win32", None, "no_service")])
+def test_tells_when_usbmuxd_is_missing(monkeypatch, system, installed, state):
+    monkeypatch.setattr(it.sys, "platform", system)
+    monkeypatch.setattr(it.shutil, "which", lambda *a, **k: installed)
+    async def fail():
         raise it.ConnectionFailedToUsbmuxdError()
-    monkeypatch.setattr(it.usbmux, "list_devices", falla)
-    t = it.Telefono()
+    monkeypatch.setattr(it.usbmux, "list_devices", fail)
+    t = it.Phone()
 
-    async def corre():
-        await t._revisar()
+    async def run():
+        await t._check()
     with asyncio.Runner() as r:
-        r.run(corre())
-    assert t.estado == estado
+        r.run(run())
+    assert t.state == state

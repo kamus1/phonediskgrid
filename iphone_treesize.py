@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["pymobiledevice3>=11.84,<12"]
 # ///
-"""Muestra qué ocupa el espacio de un iPhone conectado por cable. Solo lee: no borra ni cambia nada."""
+"""Shows what takes up the storage of an iPhone plugged in with a cable. It only reads: nothing is deleted or changed."""
 import asyncio
 import json
 import logging
@@ -33,310 +33,310 @@ from pymobiledevice3.services.afc import AfcService
 from pymobiledevice3.services.crash_reports import CrashReportsManager
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
 
-PAGINA = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "web" / "index.html"
+PAGE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "web" / "index.html"
 UUID = re.compile(r"[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}", re.I)
-INVISIBLES = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
-PARALELO = 24
-TROZO = 1 << 20
+INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+PARALLEL = 24
+CHUNK = 1 << 20
 
 
-async def recorrer(afc, avance):
-    """Lista [ruta, bytes ocupados, tamaño exacto] de todo lo que iOS muestra por cable (/var/mobile/Media)."""
-    cola, archivos, omitidos = asyncio.Queue(), [], 0
-    cola.put_nowait("/")
-    turno = asyncio.Semaphore(PARALELO)
+async def walk_media(afc, counts):
+    """Lists [path, bytes on disk, exact size] of everything iOS shows over the cable (/var/mobile/Media)."""
+    pending, files, skipped = asyncio.Queue(), [], 0
+    pending.put_nowait("/")
+    slots = asyncio.Semaphore(PARALLEL)
 
-    async def mirar(ruta):
-        async with turno:
+    async def look(path):
+        async with slots:
             try:
-                return ruta, await afc.stat(ruta)
+                return path, await afc.stat(path)
             except AfcException:
-                return ruta, None
+                return path, None
 
-    async def obrero():
-        nonlocal omitidos
+    async def worker():
+        nonlocal skipped
         while True:
-            carpeta = await cola.get()
+            folder = await pending.get()
             try:
-                nombres = await afc.listdir(carpeta)
+                names = await afc.listdir(folder)
             except AfcException:
-                nombres, omitidos = [], omitidos + 1
-            for i in range(0, len(nombres), 200):
-                for ruta, st in await asyncio.gather(*(mirar(posixpath.join(carpeta, n)) for n in nombres[i : i + 200])):
+                names, skipped = [], skipped + 1
+            for i in range(0, len(names), 200):
+                for path, st in await asyncio.gather(*(look(posixpath.join(folder, n)) for n in names[i : i + 200])):
                     if st is None:
-                        omitidos += 1
+                        skipped += 1
                     elif st["st_ifmt"] == "S_IFDIR":
-                        cola.put_nowait(ruta)
+                        pending.put_nowait(path)
                     elif st["st_ifmt"] == "S_IFREG":
-                        # Bloques y no tamaño: una foto que solo está en iCloud no ocupa espacio aquí.
-                        tam = st["st_blocks"] * 512
-                        archivos.append([ruta, tam, st["st_size"]])
-                        avance["files"] += 1
-                        avance["bytes"] += tam
-            cola.task_done()
+                        # Blocks, not size: a photo that is only in iCloud takes no space here.
+                        size = st["st_blocks"] * 512
+                        files.append([path, size, st["st_size"]])
+                        counts["files"] += 1
+                        counts["bytes"] += size
+            pending.task_done()
 
-    fin = asyncio.create_task(cola.join())
-    obreros = [asyncio.create_task(obrero()) for _ in range(4)]
+    done = asyncio.create_task(pending.join())
+    workers = [asyncio.create_task(worker()) for _ in range(4)]
     try:
-        listos, _ = await asyncio.wait([fin, *obreros], return_when=asyncio.FIRST_COMPLETED)
-        if fin not in listos:
-            listos.pop().result()  # un obrero solo termina si falló: por ejemplo, si se desconectó el cable
+        finished, _ = await asyncio.wait([done, *workers], return_when=asyncio.FIRST_COMPLETED)
+        if done not in finished:
+            finished.pop().result()  # a worker only ends if it failed: for example, when the cable was pulled out
     finally:
-        for t in [fin, *obreros]:
+        for t in [done, *workers]:
             t.cancel()
-        await asyncio.gather(fin, *obreros, return_exceptions=True)
-    return archivos, omitidos
+        await asyncio.gather(done, *workers, return_exceptions=True)
+    return files, skipped
 
 
-def nombre_app(bundle, a):
-    for clave in ("CFBundleDisplayName", "CFBundleName"):
-        n = INVISIBLES.sub("", str(a.get(clave) or "")).strip()
+def app_name(bundle, a):
+    for key in ("CFBundleDisplayName", "CFBundleName"):
+        n = INVISIBLE.sub("", str(a.get(key) or "")).strip()
         if n:
             return n
     return bundle
 
 
-def carpetas_apps(apps):
-    """UUID de cada carpeta de app -> nombre de la app, para ponerle nombre a las rutas del informe."""
-    mapa = {}
+def app_folders(apps):
+    """UUID of each app folder -> name of the app, to name the paths in the report."""
+    folders = {}
     for bundle, a in apps.items():
-        grupos = a.get("GroupContainers") or {}
-        for ruta in [a.get("Path"), a.get("Container"), *(grupos.values() if isinstance(grupos, dict) else [])]:
-            m = UUID.search(str(ruta or ""))
+        groups = a.get("GroupContainers") or {}
+        for path in [a.get("Path"), a.get("Container"), *(groups.values() if isinstance(groups, dict) else [])]:
+            m = UUID.search(str(path or ""))
             if m:
-                mapa.setdefault(m.group().upper(), nombre_app(bundle, a))
-    return mapa
+                folders.setdefault(m.group().upper(), app_name(bundle, a))
+    return folders
 
 
-class Telefono:
+class Phone:
     def __init__(self):
-        self.estado, self.info, self.error, self.serie = "buscando", {}, None, None
-        self.analisis = {"files": 0, "bytes": 0, "result": None, "error": None}
-        self.tarea = None
+        self.state, self.info, self.error, self.serial = "searching", {}, None, None
+        self.progress = {"files": 0, "bytes": 0, "result": None, "error": None}
+        self.task = None
 
-    async def abrir(self, espera=5):
-        return await create_using_usbmux(serial=self.serie, connection_type="USB", pair_timeout=espera)
+    async def connect(self, timeout=5):
+        return await create_using_usbmux(serial=self.serial, connection_type="USB", pair_timeout=timeout)
 
-    async def vigilar(self):
+    async def watch(self):
         while True:
             try:
-                await self._revisar()
+                await self._check()
             except Exception as e:
-                logging.debug("vigilar", exc_info=True)
-                self.estado, self.error, self.serie = "error", f"{type(e).__name__}: {e}", None
+                logging.debug("watch", exc_info=True)
+                self.state, self.error, self.serial = "error", f"{type(e).__name__}: {e}", None
             await asyncio.sleep(1.5)
 
-    async def _revisar(self):
+    async def _check(self):
         try:
-            series = [d.serial for d in await usbmux.list_devices() if d.is_usb]
+            serials = [d.serial for d in await usbmux.list_devices() if d.is_usb]
         except ConnectionFailedToUsbmuxdError:
-            # En Linux udev arranca usbmuxd recién al conectar un iPhone: si está instalado, lo que falta es el cable.
-            falta_cable = sys.platform == "linux" and shutil.which("usbmuxd", path="/usr/bin:/usr/sbin:/usr/local/sbin:/sbin")
-            self.estado, self.serie = "nada" if falta_cable else "servicio", None
+            # On Linux, udev starts usbmuxd only when an iPhone is plugged in: if it is installed, what is missing is the cable.
+            cable_missing = sys.platform == "linux" and shutil.which("usbmuxd", path="/usr/bin:/usr/sbin:/usr/local/sbin:/sbin")
+            self.state, self.serial = "none" if cable_missing else "no_service", None
             return
-        if not series:
-            self.estado, self.serie, self.error = "nada", None, None
+        if not serials:
+            self.state, self.serial, self.error = "none", None, None
             return
-        if self.serie in series and self.estado in ("listo", "rechazado"):
+        if self.serial in serials and self.state in ("ready", "denied"):
             return
-        self.serie, self.estado, self.error = series[0], "conectando", None
-        aviso = asyncio.get_running_loop().call_later(2, lambda: setattr(self, "estado", "confiar"))
+        self.serial, self.state, self.error = serials[0], "connecting", None
+        reminder = asyncio.get_running_loop().call_later(2, lambda: setattr(self, "state", "trust"))
         try:
-            ld = await self.abrir(espera=120)
+            ld = await self.connect(timeout=120)
         except (PasswordRequiredError, PasscodeRequiredError):
-            self.estado = "bloqueado"
+            self.state = "locked"
         except UserDeniedPairingError:
-            self.estado = "rechazado"
+            self.state = "denied"
         except PairingDialogResponsePendingError:
-            self.estado = "confiar"
+            self.state = "trust"
         else:
             async with ld:
-                self.info = await self._ficha(ld)
-            self.estado = "listo"
+                self.info = await self._details(ld)
+            self.state = "ready"
         finally:
-            aviso.cancel()
+            reminder.cancel()
 
-    async def _ficha(self, ld):
-        disco = await ld.get_value("com.apple.disk_usage") or {}
+    async def _details(self, ld):
+        disk = await ld.get_value("com.apple.disk_usage") or {}
         async with AfcService(ld) as afc:
             fs = await afc.get_device_info()
         return {
             "name": await ld.get_value(key="DeviceName"),
             "model": getattr(ld, "display_name", None) or await ld.get_value(key="ProductType"),
             "ios": await ld.get_value(key="ProductVersion"),
-            "total": int(disco.get("TotalDiskCapacity") or fs["FSTotalBytes"]),
+            "total": int(disk.get("TotalDiskCapacity") or fs["FSTotalBytes"]),
             "free": int(fs["FSFreeBytes"]),
-            "disk": {k: v for k, v in disco.items() if isinstance(v, int)},
+            "disk": {k: v for k, v in disk.items() if isinstance(v, int)},
         }
 
-    async def analizar(self):
-        a = self.analisis
+    async def scan(self):
+        a = self.progress
         try:
-            async with await self.abrir() as ld:
-                self.info = await self._ficha(ld)
+            async with await self.connect() as ld:
+                self.info = await self._details(ld)
                 async with InstallationProxyService(ld) as ip:
                     apps = await ip.get_apps(calculate_sizes=True)
                 async with AfcService(ld) as afc:
-                    archivos, omitidos = await recorrer(afc, a)
+                    files, skipped = await walk_media(afc, a)
             a["result"] = {
                 "device": self.info,
-                "files": archivos,
-                "skipped": omitidos,
+                "files": files,
+                "skipped": skipped,
                 "apps": [
-                    {"id": b, "name": nombre_app(b, x), "app": x.get("StaticDiskUsage") or 0, "data": x.get("DynamicDiskUsage") or 0}
+                    {"id": b, "name": app_name(b, x), "app": x.get("StaticDiskUsage") or 0, "data": x.get("DynamicDiskUsage") or 0}
                     for b, x in apps.items()
                 ],
             }
         except Exception as e:
-            logging.debug("analizar", exc_info=True)
-            a["error"] = f"Se cortó el análisis. Revisa el cable, desbloquea el iPhone y prueba otra vez. ({type(e).__name__}: {e})"
+            logging.debug("scan", exc_info=True)
+            a["error"] = f"The scan was cut off. Check the cable, unlock the iPhone and try again. ({type(e).__name__}: {e})"
 
-    async def empezar(self):
-        if not self.tarea or self.tarea.done():
-            self.analisis = {"files": 0, "bytes": 0, "result": None, "error": None}
-            self.tarea = asyncio.create_task(self.analizar())
-        return self.analisis
+    async def start_scan(self):
+        if not self.task or self.task.done():
+            self.progress = {"files": 0, "bytes": 0, "result": None, "error": None}
+            self.task = asyncio.create_task(self.scan())
+        return self.progress
 
-    async def informes(self):
-        async with await self.abrir() as ld:
+    async def reports(self):
+        async with await self.connect() as ld:
             async with InstallationProxyService(ld) as ip:
                 apps = await ip.get_apps()
             m = CrashReportsManager(ld)
             await m.flush()
             async with m.afc as afc:
-                hallados = []
-                for ruta in await m.ls("/", depth=2):
-                    if not posixpath.basename(ruta).startswith("FilesystemMeta") or any(ruta.startswith(h["name"] + "/") for h in hallados):
+                found = []
+                for path in await m.ls("/", depth=2):
+                    if not posixpath.basename(path).startswith("FilesystemMeta") or any(path.startswith(h["name"] + "/") for h in found):
                         continue
-                    st = await afc.stat(ruta)
-                    tam = st["st_size"]
+                    st = await afc.stat(path)
+                    size = st["st_size"]
                     if st["st_ifmt"] == "S_IFDIR":
-                        tam = sum([(await afc.stat(posixpath.join(d, f)))["st_size"] async for d, _, fs in afc.walk(ruta) for f in fs])
-                    hallados.append({"name": ruta, "size": tam, "date": st["st_mtime"].timestamp()})
-        return {"reports": sorted(hallados, key=lambda h: -h["date"]), "apps": carpetas_apps(apps), "device": self.info}
+                        size = sum([(await afc.stat(posixpath.join(d, f)))["st_size"] async for d, _, fs in afc.walk(path) for f in fs])
+                    found.append({"name": path, "size": size, "date": st["st_mtime"].timestamp()})
+        return {"reports": sorted(found, key=lambda h: -h["date"]), "apps": app_folders(apps), "device": self.info}
 
-    async def bajar(self, nombre):
-        """Entrega el informe en trozos. Si iOS lo guardó como carpeta, lo empaqueta como .tar al vuelo."""
-        async with await self.abrir() as ld, CrashReportsManager(ld).afc as afc:
-            if (await afc.stat(nombre))["st_ifmt"] != "S_IFDIR":
-                async for b in self._leer(afc, nombre):
+    async def download(self, name):
+        """Yields the report in chunks. If iOS stored it as a folder, it is packed as a .tar on the fly."""
+        async with await self.connect() as ld, CrashReportsManager(ld).afc as afc:
+            if (await afc.stat(name))["st_ifmt"] != "S_IFDIR":
+                async for b in self._read(afc, name):
                     yield b
                 return
-            async for d, _, fs in afc.walk(nombre):
+            async for d, _, fs in afc.walk(name):
                 for f in fs:
-                    ruta = posixpath.join(d, f)
-                    t = tarfile.TarInfo(ruta.lstrip("/"))
-                    t.size = (await afc.stat(ruta))["st_size"]
+                    path = posixpath.join(d, f)
+                    t = tarfile.TarInfo(path.lstrip("/"))
+                    t.size = (await afc.stat(path))["st_size"]
                     yield t.tobuf()
-                    async for b in self._leer(afc, ruta, t.size):
+                    async for b in self._read(afc, path, t.size):
                         yield b
                     yield bytes(-t.size % 512)
             yield bytes(1024)
 
     @staticmethod
-    async def _leer(afc, ruta, tam=None):
-        if tam is None:
-            tam = (await afc.stat(ruta))["st_size"]
-        h = await afc.fopen(ruta)
+    async def _read(afc, path, size=None):
+        if size is None:
+            size = (await afc.stat(path))["st_size"]
+        h = await afc.fopen(path)
         try:
-            while tam > 0:
-                b = await afc.fread(h, min(TROZO, tam))
+            while size > 0:
+                b = await afc.fread(h, min(CHUNK, size))
                 if not b:
-                    raise EOFError(f"{ruta} terminó antes de tiempo")
-                tam -= len(b)
+                    raise EOFError(f"{path} ended too early")
+                size -= len(b)
                 yield b
         finally:
             await afc.fclose(h)
 
 
-class Servidor(ThreadingHTTPServer):
+class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, telefono, loop, puerto=0):
-        super().__init__(("127.0.0.1", puerto), Pedido)
-        self.telefono, self.loop, self.clave = telefono, loop, secrets.token_urlsafe(24)
+    def __init__(self, phone, loop, port=0):
+        super().__init__(("127.0.0.1", port), Request)
+        self.phone, self.loop, self.key = phone, loop, secrets.token_urlsafe(24)
         self.host = f"127.0.0.1:{self.server_address[1]}"
-        self.url = f"http://{self.host}/?k={self.clave}"
+        self.url = f"http://{self.host}/?k={self.key}"
 
-    def correr(self, coro):
+    def run(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
 
 
-class Pedido(BaseHTTPRequestHandler):
+class Request(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def enviar(self, codigo, cuerpo, tipo="application/json"):
-        cuerpo = cuerpo if isinstance(cuerpo, bytes) else (cuerpo if isinstance(cuerpo, str) else json.dumps(cuerpo)).encode()
-        self.send_response(codigo)
-        self.send_header("Content-Type", tipo + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(cuerpo)))
+    def reply(self, code, body, content_type="application/json"):
+        body = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
-        self.wfile.write(cuerpo)
+        self.wfile.write(body)
 
-    def permitido(self):
-        # Otra página abierta en el navegador no puede leer el iPhone: hace falta la clave y el host exacto.
-        if self.headers.get("Host") == self.server.host and secrets.compare_digest(self.headers.get("X-Clave") or "", self.server.clave):
+    def allowed(self):
+        # Another page open in the browser cannot read the iPhone: it takes the key and the exact host.
+        if self.headers.get("Host") == self.server.host and secrets.compare_digest(self.headers.get("X-Key") or "", self.server.key):
             return True
-        self.enviar(403, "Sin permiso", "text/plain")
+        self.reply(403, "Not allowed", "text/plain")
         return False
 
     def do_GET(self):
         u, s = urlsplit(self.path), self.server
         if u.path == "/":
-            return self.enviar(200, PAGINA.read_bytes(), "text/html")
+            return self.reply(200, PAGE.read_bytes(), "text/html")
         if not u.path.startswith("/api/"):
-            return self.enviar(404, "No existe", "text/plain")
-        if not self.permitido():
+            return self.reply(404, "Not found", "text/plain")
+        if not self.allowed():
             return
-        t = s.telefono
+        t = s.phone
         try:
             if u.path == "/api/device":
-                self.enviar(200, {"state": t.estado, "error": t.error, "info": t.info, "os": sys.platform})
+                self.reply(200, {"state": t.state, "error": t.error, "info": t.info, "os": sys.platform})
             elif u.path == "/api/scan":
-                self.enviar(200, t.analisis)
+                self.reply(200, t.progress)
             elif u.path == "/api/reports":
-                self.enviar(200, s.correr(t.informes()))
+                self.reply(200, s.run(t.reports()))
             elif u.path == "/api/report":
-                self.transmitir(parse_qs(u.query).get("name", [""])[0])
+                self.stream(parse_qs(u.query).get("name", [""])[0])
             else:
-                self.enviar(404, "No existe", "text/plain")
+                self.reply(404, "Not found", "text/plain")
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
-            logging.debug("pedido", exc_info=True)
-            self.enviar(500, f"No pude leer el iPhone. Desbloquéalo y prueba otra vez. ({type(e).__name__}: {e})", "text/plain")
+            logging.debug("request", exc_info=True)
+            self.reply(500, f"Could not read the iPhone. Unlock it and try again. ({type(e).__name__}: {e})", "text/plain")
 
     def do_POST(self):
-        if not self.permitido():
+        if not self.allowed():
             return
         if self.path != "/api/scan":
-            return self.enviar(404, "No existe", "text/plain")
-        self.enviar(200, self.server.correr(self.server.telefono.empezar()))
+            return self.reply(404, "Not found", "text/plain")
+        self.reply(200, self.server.run(self.server.phone.start_scan()))
 
-    def transmitir(self, nombre):
-        cola, corte = queue.Queue(maxsize=8), threading.Event()
+    def stream(self, name):
+        pending, stopped = queue.Queue(maxsize=8), threading.Event()
 
-        async def productor():
-            async def poner(x):
-                while not corte.is_set():
+        async def producer():
+            async def put(x):
+                while not stopped.is_set():
                     try:
-                        return cola.put_nowait(x)
+                        return pending.put_nowait(x)
                     except queue.Full:
                         await asyncio.sleep(0.01)
                 raise asyncio.CancelledError
 
             try:
-                async for b in self.server.telefono.bajar(nombre):
-                    await poner(b)
-                await poner(None)
+                async for b in self.server.phone.download(name):
+                    await put(b)
+                await put(None)
             except Exception as e:
-                await poner(e)
+                await put(e)
 
-        asyncio.run_coroutine_threadsafe(productor(), self.server.loop)
-        b = cola.get()
+        asyncio.run_coroutine_threadsafe(producer(), self.server.loop)
+        b = pending.get()
         if isinstance(b, Exception):
             raise b
         try:
@@ -346,29 +346,29 @@ class Pedido(BaseHTTPRequestHandler):
             self.end_headers()
             while b is not None:
                 if isinstance(b, Exception):
-                    logging.error("Se cortó la copia del informe: %s", b)
+                    logging.error("The copy of the report was cut off: %s", b)
                     return
                 self.wfile.write(b)
-                b = cola.get()
+                b = pending.get()
         finally:
-            corte.set()
+            stopped.set()
 
 
-def iniciar(telefono, puerto=0):
+def start(phone, port=0):
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
-    asyncio.run_coroutine_threadsafe(telefono.vigilar(), loop)
-    return Servidor(telefono, loop, puerto)
+    asyncio.run_coroutine_threadsafe(phone.watch(), loop)
+    return Server(phone, loop, port)
 
 
 def main():
     logging.basicConfig(level=logging.DEBUG if "--debug" in sys.argv else logging.CRITICAL)
-    servidor = iniciar(Telefono())
-    print(f"Abierto en {servidor.url}\nPara cerrar el programa: Ctrl+C", flush=True)
-    if "--no-abrir" not in sys.argv:
-        webbrowser.open(servidor.url)
+    server = start(Phone())
+    print(f"Open at {server.url}\nTo close the program: Ctrl+C", flush=True)
+    if "--no-open" not in sys.argv:
+        webbrowser.open(server.url)
     try:
-        servidor.serve_forever()
+        server.serve_forever()
     except KeyboardInterrupt:
         pass
 

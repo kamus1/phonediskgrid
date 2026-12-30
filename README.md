@@ -1,31 +1,33 @@
-# Espacio del iPhone
+# iPhone storage
 
-Muestra en cuadrados de colores qué ocupa el espacio de un iPhone. Solo lee: no borra ni cambia nada, y los datos no salen de tu equipo.
+Shows what takes up the storage of an iPhone as coloured squares. It only reads: nothing is deleted or changed, and the data does not leave your computer.
 
-## Usarlo
+## Use
 
-**Con cable (Linux, Windows y Mac):** instala [uv](https://docs.astral.sh/uv/getting-started/installation/) y, en esta carpeta, corre:
+**With the cable (Linux, Windows and Mac):** install [uv](https://docs.astral.sh/uv/getting-started/installation/) and, in this folder, run:
 
     uv run iphone_treesize.py
 
-Se abre en el navegador. Conecta el iPhone, desbloquéalo y toca "Confiar". Para cerrar el programa: Ctrl+C.
+It opens in the browser. Plug the iPhone in, unlock it and tap "Trust". To close the program: Ctrl+C.
 
-| Sistema | Qué más hace falta |
+| System | What else it needs |
 |---|---|
 | Linux | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
-| Windows | "Dispositivos Apple" de Microsoft Store, o iTunes |
-| Mac | Nada |
+| Windows | "Apple Devices" from the Microsoft Store, or iTunes |
+| Mac | Nothing |
 
-**Sin instalar nada:** abre `web/index.html` y arrastra el informe de Apple. Ahí mismo están los pasos para crearlo.
+So far it has only been tried on Linux.
 
-## Qué muestra cada modo
+**Without installing anything:** open `web/index.html` and drop Apple's report on it. The steps to make one are on that page.
 
-- **Analizar por cable:** fotos y videos uno por uno, y el total de cada app. El sistema sale como un solo bloque, porque iOS no deja ver más.
-- **Informe completo:** todos los archivos del informe "Disk Space Diagnostics" de Apple, incluidos los de "Datos del sistema".
+## What each mode shows
+
+- **Scan over the cable:** photos and videos one by one, and the size of each app and of its data. System Data is a single block, because iOS does not show more than that.
+- **Full report:** every file in Apple's "Disk Space Diagnostics" report, with those in System Data.
 
 ## Tests
 
     node --test tests/core.test.mjs
     uv run --with pytest --with "pymobiledevice3>=11.84,<12" pytest -q tests
 
-`tests/iphone_falso.py` levanta el programa con un iPhone simulado.
+`tests/fake_iphone.py` runs the program with a simulated iPhone.

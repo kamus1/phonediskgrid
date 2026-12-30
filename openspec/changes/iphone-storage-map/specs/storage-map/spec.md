@@ -13,7 +13,7 @@ next to a list with the same data.
 - **THEN** the map and the list show only its contents, and Esc goes back one level
 
 #### Scenario: Biggest files
-- **WHEN** the "Más grandes" tab is chosen
+- **WHEN** the "Biggest" tab is chosen
 - **THEN** the list shows up to 100 files of the current block, biggest first, each with where it is
 
 ### Requirement: Scan over the cable
