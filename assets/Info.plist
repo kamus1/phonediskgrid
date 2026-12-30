@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>io.github.kamus1.iphone-storage</string>
-  <key>CFBundleName</key><string>iPhone Storage</string>
-  <key>CFBundleExecutable</key><string>iphone-storage</string>
+  <key>CFBundleIdentifier</key><string>io.github.kamus1.phonediskgrid</string>
+  <key>CFBundleName</key><string>PhoneDiskGrid</string>
+  <key>CFBundleExecutable</key><string>phonediskgrid</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>

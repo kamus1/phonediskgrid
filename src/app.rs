@@ -132,7 +132,7 @@ impl App {
             let muted = |t: &str| RichText::new(t).font(text(14.0)).color(p.muted);
             match &self.viewer {
                 None => {
-                    ui.label(RichText::new("iPhone Storage").font(strong(20.0)));
+                    ui.label(RichText::new("PhoneDiskGrid").font(strong(20.0)));
                 }
                 Some(v) => {
                     ui.label(RichText::new(&v.phone.name).font(strong(20.0)));

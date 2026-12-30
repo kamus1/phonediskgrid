@@ -5,8 +5,8 @@ fn main() -> std::io::Result<()> {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut about = winresource::WindowsResource::new();
         about.set_icon("assets/icon.ico");
-        about.set("ProductName", "iPhone Storage");
-        about.set("FileDescription", "iPhone Storage");
+        about.set("ProductName", "PhoneDiskGrid");
+        about.set("FileDescription", "PhoneDiskGrid");
         about.compile()?;
     }
     Ok(())

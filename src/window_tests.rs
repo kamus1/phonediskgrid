@@ -225,7 +225,7 @@ fn an_error_keeps_what_was_on_the_screen_and_can_be_closed() {
 #[test]
 fn a_report_of_this_computer_is_opened_and_another_file_is_not() {
     let (mut h, _orders) = window(Theme::Dark, NORMAL, None);
-    let folder = std::env::temp_dir().join(format!("iphone-storage-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("phonediskgrid-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut open = |name: &str, data: &str| {
         let path = folder.join(name);

@@ -276,7 +276,7 @@ impl Hands {
             self.cable(Cable::Connecting);
         }
         let address = UsbmuxdAddr::from_env_var()?;
-        let provider = d.to_provider(address.clone(), "iphone-storage");
+        let provider = d.to_provider(address.clone(), "phonediskgrid");
         if let Ok(key) = provider.get_pairing_file().await {
             let mut lockdown = LockdownClient::connect(&provider).await?;
             match lockdown.start_session(&key).await {

@@ -1950,25 +1950,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iphone-storage"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "eframe",
- "egui_kittest",
- "flate2",
- "hashbrown 0.17.2",
- "idevice",
- "plist",
- "rfd",
- "tar",
- "tokio",
- "unicode-normalization",
- "uuid",
- "winresource",
-]
-
-[[package]]
 name = "is-docker"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2934,6 +2915,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "phonediskgrid"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "egui_kittest",
+ "flate2",
+ "hashbrown 0.17.2",
+ "idevice",
+ "plist",
+ "rfd",
+ "tar",
+ "tokio",
+ "unicode-normalization",
+ "uuid",
+ "winresource",
 ]
 
 [[package]]

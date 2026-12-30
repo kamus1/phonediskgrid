@@ -1,8 +1,8 @@
 [package]
-name = "iphone-storage"
+name = "phonediskgrid"
 version = "0.1.0"
 edition = "2024"
-description = "Shows what takes up the storage of an iPhone as coloured squares"
+description = "See what fills your phone, as a grid of coloured squares"
 publish = false
 
 [dependencies]

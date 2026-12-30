@@ -1,6 +1,6 @@
-# iPhone Storage
+# PhoneDiskGrid
 
-Shows what takes up the storage of an iPhone as coloured squares. It only reads: nothing is deleted or changed, and the data does not leave your computer.
+See what fills your phone, as a grid of coloured squares. Works with iPhone. It only reads: nothing is deleted or changed, and the data does not leave your computer.
 
 ## Use
 
@@ -8,9 +8,9 @@ Open the program and plug the iPhone in. If the iPhone asks, tap "Trust". It sca
 
 | System | File | The first time | What else it needs |
 |---|---|---|---|
-| Windows | `iPhone-Storage-windows.exe` | If Windows warns that it does not know the program: "More info", "Run anyway" | "Apple Devices" from the Microsoft Store, or iTunes |
-| Mac | `iPhone-Storage-mac.zip`: unpack it and open the app | If macOS blocks it: System Settings › Privacy & Security › "Open Anyway" | Nothing |
-| Linux | `iPhone-Storage-linux.tar.gz`: unpack it and open the program | | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
+| Windows | `PhoneDiskGrid-windows.exe` | If Windows warns that it does not know the program: "More info", "Run anyway" | "Apple Devices" from the Microsoft Store, or iTunes |
+| Mac | `PhoneDiskGrid-mac.zip`: unpack it and open the app | If macOS blocks it: System Settings › Privacy & Security › "Open Anyway" | Nothing |
+| Linux | `PhoneDiskGrid-linux.tar.gz`: unpack it and open the program | | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
 
 The warnings of the first time are because the program is not signed, which has to be paid for.
 

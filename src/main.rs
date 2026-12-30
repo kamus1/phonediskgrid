@@ -18,7 +18,7 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let mut window = egui::ViewportBuilder::default()
-        .with_app_id("iphone-storage")
+        .with_app_id("phonediskgrid")
         .with_inner_size([1220.0, 800.0])
         .with_min_inner_size([760.0, 480.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "iPhone Storage",
+        "PhoneDiskGrid",
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
