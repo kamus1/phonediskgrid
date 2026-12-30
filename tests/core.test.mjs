@@ -58,6 +58,8 @@ test('tells when the file is not valid', async () => {
   await assert.rejects(open('a.zip', Buffer.from('PK\x03\x04' + 'x'.repeat(600))), /zip/);
   const t = tar([['a.fslisting', listing(9)]]);
   await assert.rejects(open('a.tar', t.subarray(0, 900)), /cut short/);
+  const z = gzipSync(t);
+  await assert.rejects(open('a.tgz', z.subarray(0, z.length - 40)), /cut short/);
 });
 test('cable mode: the sum matches the disk', () => {
   const r = buildFromUsb({ device: { total: 10e9, free: 4e9 }, skipped: 0, files: [['/DCIM/100APPLE/A.MOV', 1e9], ['/Books/b.pdf', 1e8]], apps: [{ id: 'x.y', name: 'Game', app: 1e9, data: 5e8 }, { id: 'z', name: 'Nothing', app: 0, data: 0 }] });

@@ -335,7 +335,8 @@ class Request(BaseHTTPRequestHandler):
             except Exception as e:
                 await put(e)
 
-        asyncio.run_coroutine_threadsafe(producer(), self.server.loop)
+        # Kept in a variable: asyncio does not hold its tasks, and the garbage collector could end the copy halfway.
+        task = asyncio.run_coroutine_threadsafe(producer(), self.server.loop)
         b = pending.get()
         if isinstance(b, Exception):
             raise b
@@ -352,13 +353,15 @@ class Request(BaseHTTPRequestHandler):
                 b = pending.get()
         finally:
             stopped.set()
+            del task
 
 
 def start(phone, port=0):
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
-    asyncio.run_coroutine_threadsafe(phone.watch(), loop)
-    return Server(phone, loop, port)
+    server = Server(phone, loop, port)
+    server.watcher = asyncio.run_coroutine_threadsafe(phone.watch(), loop)  # kept for the same reason as in stream()
+    return server
 
 
 def main():

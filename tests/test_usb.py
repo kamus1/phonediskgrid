@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import io
 import json
 import tarfile
@@ -6,6 +7,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import weakref
 
 import pytest
 from fake_iphone import FakeAfc, FakeManager, FakePhone, U, it, listing
@@ -71,6 +73,26 @@ def test_downloads_a_report_stored_as_a_folder(server):
     n = "FilesystemMeta-2026-12-30.fsmeta/private_var_mobile-1.fslisting"
     assert t.extractfile(n).read() == listing()
     assert ask(server, "/api/report?name=/other.ips") == b"x"
+
+
+def test_download_survives_the_garbage_collector(server):
+    async def download(name):
+        yield b"first "
+        loop = asyncio.get_running_loop()
+        answer = loop.create_future()
+        weak = weakref.ref(answer)  # asyncio streams also hold their reader weakly
+
+        def arrive():
+            gc.collect()
+            if weak():
+                weak().set_result(None)
+
+        loop.call_later(0.2, arrive)
+        await answer
+        yield b"second"
+
+    server.phone.download = download
+    assert ask(server, "/api/report?name=/x") == b"first second"
 
 
 def test_missing_report_gives_a_clear_error(server):

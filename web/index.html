@@ -309,7 +309,9 @@ class Reader {
 async function* fromStream(s) { const l = s.getReader(); for (;;) { const r = await l.read(); if (r.done) return; yield r.value; } }
 function gunzip(it) {
   const s = new ReadableStream({ async pull(c) { const r = await it.next(); if (r.done) c.close(); else c.enqueue(r.value); } });
-  return fromStream(s.pipeThrough(new DecompressionStream('gzip')));
+  return (async function* () {
+    try { yield* fromStream(s.pipeThrough(new DecompressionStream('gzip'))); } catch { throw new Error('The file is cut short or damaged: copy it again.'); }
+  })();
 }
 const text = b => new TextDecoder().decode(b).replace(/\0[\s\S]*$/, '');
 
