@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: ["try-build"]
 
 permissions:
   contents: read
