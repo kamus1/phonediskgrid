@@ -4,7 +4,7 @@ use std::{path::PathBuf, rc::Rc, sync::mpsc};
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    Vec2, ViewportCommand, pos2, vec2,
 };
 
 use crate::{
@@ -32,6 +32,8 @@ pub struct App {
     choosing: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// A file that waits for the current work to end.
     pub waiting: Option<PathBuf>,
+    /// If the window was already looked at, to see that all of it is in the screen.
+    placed: bool,
 }
 
 /// What was clicked.
@@ -57,6 +59,7 @@ impl App {
             steps: false,
             choosing: None,
             waiting: None,
+            placed: !cfg!(windows),
         }
     }
 
@@ -112,6 +115,22 @@ impl App {
         if !busy && let Some(path) = self.waiting.take() {
             let ctx = ctx.clone();
             self.link.open_file(path, move || ctx.request_repaint());
+        }
+    }
+
+    /// Windows puts the window in the middle of the screen, and its bar can cover the end of it.
+    fn place(&mut self, ctx: &Context) {
+        let (outer, inner, screen) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.monitor_size)
+        });
+        if let (Some(outer), Some(inner), Some(screen)) = (outer, inner, screen) {
+            self.placed = true;
+            if let Some(better) = above_the_bar(outer, screen) {
+                let edges = outer.size() - inner.size();
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(better.size() - edges));
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(better.min));
+            }
         }
     }
 
@@ -404,6 +423,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.advance(&ctx);
+        if !self.placed {
+            self.place(&ctx);
+        }
         let p = Palette::of(ui.theme());
         let now = {
             let s = self.link.status();
@@ -462,6 +484,18 @@ impl eframe::App for App {
             self.answer(ask, &ctx);
         }
     }
+}
+
+/// Where a window fits, if the bar at the bottom of the screen covers a part of it.
+fn above_the_bar(window: Rect, screen: Vec2) -> Option<Rect> {
+    const BAR: f32 = 48.0;
+    let room = screen.y - BAR;
+    if window.bottom() <= room || window.top() > screen.y {
+        return None;
+    }
+    let tall = window.height().min(room);
+    let at = pos2(window.left(), (room - tall) / 2.0);
+    Some(Rect::from_min_size(at, vec2(window.width(), tall)))
 }
 
 /// What can be chosen for the whole program.
@@ -617,4 +651,25 @@ fn drop_here(ctx: &Context, p: &Palette) {
         strong(22.0),
         p.ink,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_stays_above_the_bar() {
+        let window = |top: f32, tall: f32| Rect::from_min_size(pos2(60.0, top), vec2(1160.0, tall));
+        // In a big screen it stays where it was.
+        assert_eq!(
+            above_the_bar(window(170.0, 711.0), vec2(1920.0, 1080.0)),
+            None
+        );
+        // It fits a little higher.
+        let better = above_the_bar(window(61.0, 711.0), vec2(1280.0, 800.0));
+        assert_eq!(better, Some(window(20.5, 711.0)));
+        // It only fits if it is smaller.
+        let better = above_the_bar(window(10.0, 711.0), vec2(1280.0, 720.0));
+        assert_eq!(better, Some(window(0.0, 672.0)));
+    }
 }

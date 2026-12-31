@@ -13,5 +13,8 @@
   - It gave the picture of 136 of 137 photos, in 0.3 s each
 - [x] A settings panel with the list of the phones that are plugged in, to choose one
   - With a real iPhone and a real Android, changing takes less than 0.1 s, also in the middle of a scan
-- [ ] The same phone on Windows
-- [ ] By hand: look at the map of a real Android phone, and choose "File transfer" while the program waits for it
+- [x] The same phone on Windows
+  - In a virtual machine, 49 s in one go for each folder and 189 s file by file, the same sizes as on Linux
+  - It gave the picture of 127 of 128 photos
+- [x] By hand: look at the map of a real Android phone
+- [ ] By hand: choose "File transfer" on the phone while the program waits for it
