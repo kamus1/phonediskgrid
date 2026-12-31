@@ -43,6 +43,8 @@ pub struct State {
     items: Vec<Item>,
     pub stores: Vec<u32>,
     pub way: Way,
+    /// How it says that it shows all of its files.
+    pub kind: u32,
     pub extension: &'static str,
     /// It does not let this folder be read.
     pub closed: Option<&'static str>,
@@ -174,7 +176,9 @@ impl State {
                 if self.way != Way::Unknown {
                     can.push(DETAILS);
                 }
-                let mut data = vec![0; 8];
+                let mut data = vec![0; 2];
+                data.extend(self.kind.to_le_bytes());
+                data.extend([0, 0]);
                 data.extend(text(self.extension));
                 data.extend([0, 0]);
                 data.extend((can.len() as u32).to_le_bytes());
@@ -253,6 +257,7 @@ impl Phone {
             items: vec![],
             stores: vec![INSIDE],
             way: Way::Good,
+            kind: 6,
             extension: "microsoft.com: 1.0; android.com: 1.0;",
             closed: None,
             locked: false,

@@ -5,4 +5,7 @@
 - [x] Pictures of the photos
   - Not of the videos: in its source code, Android does not give one to the computer
 - [x] Tests with a made-up Android: without the fast way, with broken answers and unplugged halfway
+- [x] Read a phone made up by the emulator of a virtual machine, on Linux and on Windows, also unplugged halfway
+  - It says that it shows all of its files only with a number, not with words: now either of them is enough
+  - It has no fast way and no pictures, so those two are still only tried with the made-up Android of the tests
 - [ ] By hand, with a real Android phone, on Linux and on Windows

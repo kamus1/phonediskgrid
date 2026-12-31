@@ -15,6 +15,8 @@ const SETTING: u16 = 0x1015;
 const DETAIL: u16 = 0x9803;
 const DETAILS: u16 = 0x9805;
 
+/// What a phone that shows all of its files says of itself.
+const MTP: u64 = 6;
 /// The name that the person gave to the phone.
 const PHONE_NAME: u32 = 0xd402;
 
@@ -43,8 +45,8 @@ pub struct Place {
 /// What a phone says of itself.
 #[derive(Debug, PartialEq)]
 pub struct About {
-    /// Empty in the mode for cameras, that only shows a part of the photos.
-    extension: String,
+    /// False in the mode for cameras, that only shows a part of the photos.
+    all: bool,
     can: Vec<u16>,
     pub maker: String,
     pub model: String,
@@ -89,7 +91,9 @@ fn list(rest: &mut &[u8], bytes: usize) -> Option<Vec<u64>> {
 impl About {
     fn read(data: &[u8]) -> Option<Self> {
         let rest = &mut &*data;
-        number(rest, 8)?;
+        number(rest, 2)?;
+        let kind = number(rest, 4)?;
+        number(rest, 2)?;
         let extension = words(rest)?;
         number(rest, 2)?;
         let can = list(rest, 2)?.into_iter().map(|n| n as u16).collect();
@@ -97,7 +101,8 @@ impl About {
             list(rest, 2)?;
         }
         Some(Self {
-            extension,
+            // It says it with a number and with words, but some only with one of them.
+            all: kind == MTP || !extension.is_empty(),
             can,
             maker: words(rest)?,
             model: words(rest)?,
@@ -202,7 +207,7 @@ impl<A: Ask> Files<A> {
     /// If it shows its files now. An error, if it is not there any more.
     pub fn ready(&mut self) -> Result<bool, String> {
         let stores = self.numbers(STORES, &[])?;
-        Ok(!self.about.extension.is_empty() && stores.is_some_and(|s| s.iter().any(is_there)))
+        Ok(self.about.all && stores.is_some_and(|s| s.iter().any(is_there)))
     }
 
     /// The name that the person gave to it, or nothing.
@@ -681,8 +686,10 @@ mod tests {
         assert_eq!(files.stores(), Ok(vec![]));
         phone.change(|p| p.locked = false);
         assert_eq!(files.ready(), Ok(true));
-        // The mode for cameras.
+        // The mode for cameras has neither of them.
         phone.change(|p| p.extension = "");
+        assert_eq!(Files::new(phone.clone()).unwrap().ready(), Ok(true));
+        phone.change(|p| p.kind = 0);
         assert_eq!(Files::new(phone.clone()).unwrap().ready(), Ok(false));
         phone.change(|p| p.left = Some(0));
         assert!(files.ready().is_err());
