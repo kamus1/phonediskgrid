@@ -1,0 +1,6 @@
+- [x] Each file and folder keeps its real path, also the ones shown under another name
+- [x] A card below the list shows the path of what is chosen, with a button to copy it
+- [x] The card says where on the iPhone it can be deleted, or that it cannot
+- [x] With a real iPhone: the paths are the ones in the report, and opening it takes about the same
+  - 441,342 files: no path that is not in the report, and no file over 64 KB without its path. It opens in 2.1 s; before, 2.5 s
+- [ ] By hand: the card is comfortable to use, and its steps are the ones on the iPhone

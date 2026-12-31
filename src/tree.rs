@@ -1,8 +1,11 @@
 //! What takes up the space, as a tree. Nodes live in one list and point to each other by position.
 
+use std::collections::HashMap;
+
 use crate::{
+    branch::Branch,
     colors::{Colors, Tint},
-    sort::{Branch, Details, Sorter, is_video},
+    sort::{Details, LIVE, Sorter, is_video},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,9 +37,12 @@ pub struct Node {
 pub struct Tree {
     nodes: Vec<Node>,
     tints: Vec<Tint>,
+    /// The real paths of the ones that are not just inside of the folder above.
+    places: HashMap<Id, Vec<String>>,
 }
 
 pub const ROOT: Id = 0;
+const SMALL_FILES: &str = "Small files";
 
 impl std::ops::Index<Id> for Tree {
     type Output = Node;
@@ -50,6 +56,7 @@ impl Tree {
         let mut me = Self {
             nodes: vec![],
             tints: vec![],
+            places: HashMap::new(),
         };
         me.node("Everything".into(), 0, 0, Kind::Rest, ROOT);
         for (name, kind, branch) in groups {
@@ -81,19 +88,27 @@ impl Tree {
         if branch.size == 0 {
             return;
         }
-        let video = name == "Videos" || name.starts_with("Live Photos") || is_video(&name);
+        let video = name == "Videos" || name == LIVE || is_video(&name);
         let kind = if kind == Kind::Photos && video {
             Kind::Video
         } else {
             kind
         };
         let id = self.node(name, branch.size, branch.files, kind, parent);
+        if !branch.at.is_empty() {
+            self.places.insert(id, branch.at);
+        }
         for (name, kid) in branch.kids {
             self.grow(name, kind, kid, id);
         }
         if branch.small > 0 && !self[id].children.is_empty() {
-            let name = "Small files".to_owned();
-            self.node(name, branch.small, branch.small_files, kind, id);
+            self.node(
+                SMALL_FILES.into(),
+                branch.small,
+                branch.small_files,
+                kind,
+                id,
+            );
         }
         self.close(id);
     }
@@ -145,6 +160,34 @@ impl Tree {
         }
         path.reverse();
         path
+    }
+
+    /// Where it is on the iPhone. What is shown as one can be in several folders, or in none.
+    pub fn places(&self, id: Id) -> Vec<String> {
+        let mut inside = String::new();
+        for &up in self.path(id).iter().rev() {
+            if let Some(found) = self.places.get(&up) {
+                return found.iter().map(|at| format!("{at}{inside}")).collect();
+            }
+            let n = &self[up];
+            if n.name != SMALL_FILES {
+                inside.insert_str(0, &n.name);
+                inside.insert(0, '/');
+            }
+        }
+        if id == ROOT || self[id].parent == ROOT {
+            return vec![];
+        }
+        // An app, that is what its folders have in common.
+        let mut all = vec![];
+        for kid in &self[id].children {
+            for place in self.places.get(kid).into_iter().flatten() {
+                if !all.contains(place) {
+                    all.push(place.clone());
+                }
+            }
+        }
+        all
     }
 
     /// The step right below `from` on the way to `id`, if `id` is inside `from`.

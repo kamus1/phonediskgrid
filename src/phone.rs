@@ -409,6 +409,8 @@ impl Hands {
                 name: app_name(a),
                 app: whole(a, "StaticDiskUsage"),
                 data: whole(a, "DynamicDiskUsage"),
+                app_path: text(a, "Path"),
+                data_path: text(a, "Container"),
             })
             .collect();
         let colors = icons.colors().await;

@@ -1,6 +1,6 @@
 //! Uses the whole window without opening it. With SHOTS=<folder> it also saves pictures of it.
 
-use eframe::egui::{Key, Theme, Vec2, vec2};
+use eframe::egui::{Key, OutputCommand, Theme, Vec2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -62,6 +62,8 @@ fn scanned() -> Phone {
         name: name.into(),
         app: app * M,
         data: data * M,
+        app_path: format!("/private/var/containers/Bundle/Application/{name}.app"),
+        data_path: String::new(),
     };
     let apps = [
         app("Spotify", 190, 10_000),
@@ -98,6 +100,49 @@ fn the_list_of_biggest_files() {
     h.run();
     h.get_by_label("models.asset");
     shot(&mut h, "biggest-light");
+}
+
+#[test]
+fn the_card_says_where_a_file_is_and_how_to_delete_it() {
+    let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(example(1)));
+    assert!(h.query_by_label("How to delete it").is_none());
+    h.get_by_label("Biggest files").click();
+    h.run();
+    h.get_by_label("talk.key").click();
+    h.run();
+    h.get_by_label("About talk.key");
+    h.get_by_label("Files › iCloud Drive");
+    let path = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Work/talk.key";
+    h.get_by_label(path);
+    shot(&mut h, "card-file-dark");
+    h.get_by_label("Copy").click();
+    h.step();
+    let copied = OutputCommand::CopyText(path.into());
+    let all = |h: &Window| h.output().platform_output.commands.clone();
+    let mut commands = all(&h);
+    h.step();
+    commands.extend(all(&h));
+    assert!(commands.contains(&copied), "{commands:?}");
+    h.get_by_label("Copied");
+
+    // Another click leaves it, and at the top there is nothing to tell.
+    h.get_by_label("talk.key").click();
+    h.run();
+    assert!(h.query_by_label("How to delete it").is_none());
+
+    // Inside of an app, the card is about the app, in its two folders.
+    h.get_by_label("Contents").click();
+    h.run();
+    h.get_all_by_label("Apps").next().unwrap().click();
+    h.run();
+    h.get_by_label("WhatsApp").click();
+    h.run();
+    h.get_by_label("About WhatsApp");
+    h.get_by_label("WhatsApp › Storage and data › Manage storage");
+    h.get_by_label(
+        "/private/var/containers/Bundle/Application/00000000-0000-0000-0000-000000000000",
+    );
+    shot(&mut h, "card-app-dark");
 }
 
 #[test]
@@ -270,6 +315,36 @@ fn pictures() {
     }
     let (mut h, _orders) = window(Theme::Dark, SMALL, Some(scanned()));
     shot(&mut h, "small-dark");
+    h.get_all_by_label("Apps").next().unwrap().click();
+    h.run();
+    h.get_by_label("Spotify").click();
+    h.run();
+    shot(&mut h, "card-small-dark");
+    let (mut h, _orders) = window(Theme::Light, NORMAL, Some(example(1)));
+    h.get_all_by_label("Photos and videos")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_label("Videos").click();
+    h.run();
+    h.get_by_label("Biggest files").click();
+    h.run();
+    let pos = eframe::egui::pos2(200.0, 300.0);
+    h.hover_at(pos);
+    h.run();
+    for pressed in [true, false] {
+        h.event(eframe::egui::Event::PointerButton {
+            pos,
+            button: eframe::egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+    }
+    h.run();
+    h.hover_at(eframe::egui::pos2(5.0, 5.0));
+    h.run();
+    shot(&mut h, "card-photo-light");
     let (mut h, _orders) = window(Theme::Dark, SMALL, None);
     h.state_mut().link.status().cable = Cable::Unplugged;
     h.run();

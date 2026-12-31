@@ -2,55 +2,20 @@
 
 use std::collections::HashMap;
 
-use hashbrown::HashMap as Kids;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
+    branch::{Branch, Real, up_to},
     colors::Colors,
     tree::{Kind, Notice, Phone, Source, Tree},
 };
 
-/// Smaller files are added up together, to avoid keeping millions of them.
-const SMALL: u64 = 65536;
 const MEDIA: &str = "/private/var/mobile/Media";
 const COPIES: &str = "/private/var/mobile/Media/PhotoData/CPL/storage/";
 const CAMERA: &str = "/private/var/mobile/Media/DCIM/";
-const STUCK: &str = "Deleted cache not removed";
-
-/// A folder or a file while the tree is being built.
-#[derive(Default)]
-pub struct Branch {
-    pub size: u64,
-    pub files: u32,
-    pub small: u64,
-    pub small_files: u32,
-    pub kids: Kids<String, Branch>,
-}
-
-impl Branch {
-    pub fn add(&mut self, parts: &[&str], size: u64) {
-        self.size += size;
-        self.files += 1;
-        match parts {
-            [] => {}
-            [_] if size < SMALL => {
-                self.small += size;
-                self.small_files += 1;
-            }
-            [first, rest @ ..] => self.kids.entry_ref(*first).or_default().add(rest, size),
-        }
-    }
-
-    fn merge(&mut self, other: Self) {
-        self.size += other.size;
-        self.files += other.files;
-        self.small += other.small;
-        self.small_files += other.small_files;
-        for (name, kid) in other.kids {
-            self.kids.entry(name).or_default().merge(kid);
-        }
-    }
-}
+pub const STUCK: &str = "Deleted cache not removed";
+pub const LIVE: &str = "Live Photos (video part)";
+pub const UNKNOWN: &str = "Unidentified app";
 
 /// What the cable says about an app.
 pub struct AppSize {
@@ -58,6 +23,9 @@ pub struct AppSize {
     pub name: String,
     pub app: u64,
     pub data: u64,
+    /// Where they are on the iPhone.
+    pub app_path: String,
+    pub data_path: String,
 }
 
 #[derive(Default)]
@@ -103,9 +71,23 @@ enum Place<'a> {
     Folder(&'a str),
 }
 
+struct Spot<'a> {
+    place: Place<'a>,
+    /// The names it is shown under.
+    parts: Vec<&'a str>,
+    /// The first of them that are only ours, and the real path of the next one.
+    ours: usize,
+    at: &'a str,
+}
+
 impl Sorter {
     fn put(&mut self, path: &str, size: u64) {
-        let (place, parts) = self.classify(path);
+        let Spot {
+            place,
+            parts,
+            ours,
+            at,
+        } = self.classify(path);
         let branch = match place {
             Place::Group(kind) => self.group(kind),
             Place::Folder(uuid) => {
@@ -115,7 +97,7 @@ impl Sorter {
                 self.folders.get_mut(uuid).expect("it was just added")
             }
         };
-        branch.add(&parts, size);
+        branch.add(&parts, size, Real { path, ours, at });
     }
 
     fn group(&mut self, kind: Kind) -> &mut Branch {
@@ -158,27 +140,43 @@ impl Sorter {
 
     pub fn app(&mut self, a: &AppSize) {
         let name = shown_name(&a.id, &a.name);
-        for (part, size) in [("App", a.app), ("Documents and data", a.data)] {
+        for (part, size, at) in [
+            ("App", a.app, &a.app_path),
+            ("Documents and data", a.data, &a.data_path),
+        ] {
             if size > 0 {
-                self.apps.add(&[name, part], size);
+                let real = Real {
+                    path: at,
+                    ours: 1,
+                    at,
+                };
+                self.apps.add(&[name, part], size, real);
             }
         }
     }
 
     pub fn ios(&mut self, size: u64) {
         if size > 0 {
-            self.ios.add(&[], size);
+            self.ios.add(&[], size, Real::default());
         }
     }
 
-    fn classify<'a>(&mut self, path: &'a str) -> (Place<'a>, Vec<&'a str>) {
+    fn classify<'a>(&mut self, path: &'a str) -> Spot<'a> {
         let mut p: Vec<&str> = path.split('/').filter(|x| !x.is_empty()).collect();
         if p.first() == Some(&"var") {
             p.insert(0, "private");
         }
         let at = |i: usize| p.get(i).copied().unwrap_or("");
+        // `from` is the piece of the path that the first name stands for.
+        let spot = |place, parts, from| Spot {
+            place,
+            parts,
+            ours: 0,
+            at: up_to(path, from),
+        };
+        let group = |kind, parts, from| spot(Place::Group(kind), parts, from);
         if at(0) != "private" || at(1) != "var" {
-            return (Place::Group(Kind::Ios), p);
+            return group(Kind::Ios, p.clone(), at(0));
         }
         if at(2) == "mobile" {
             match (at(3), at(4)) {
@@ -186,7 +184,7 @@ impl Sorter {
                     if folder == "DCIM" && p.len() > 6 {
                         let kind = if is_video(path) { "Videos" } else { "Photos" };
                         let name = path.split_once("/DCIM/").map_or(path, |x| x.1);
-                        return (Place::Group(Kind::Photos), vec![kind, name]);
+                        return group(Kind::Photos, vec![kind, name], folder);
                     }
                     let photos = [
                         "DCIM",
@@ -201,7 +199,7 @@ impl Sorter {
                     } else {
                         Kind::Other
                     };
-                    return (Place::Group(kind), with_name(&p[4..]));
+                    return group(kind, with_name(&p[4..]), folder);
                 }
                 ("Containers", shared) if is_uuid(at(6)) && at(5) != "InternalDaemon" => {
                     let kind = match (shared, at(5)) {
@@ -212,18 +210,19 @@ impl Sorter {
                     self.hint(p[6], &p[7..]);
                     let mut parts = vec![kind];
                     parts.extend(&p[7..]);
-                    return (Place::Folder(p[6]), parts);
+                    return spot(Place::Folder(p[6]), parts, p[6]);
                 }
                 ("Library", "SMS") => {
-                    return (Place::Group(Kind::Apps), named("Messages", &p[5..]));
+                    return group(Kind::Apps, named("Messages", &p[5..]), at(4));
                 }
                 // The folder of iCloud Drive itself, and one for each app that keeps files in it.
                 ("Library", "Mobile Documents") => {
                     let own = at(5) == "com~apple~CloudDocs";
-                    let parts = p.get(if own { 6.. } else { 5.. }).unwrap_or_default();
-                    return (Place::Group(Kind::Cloud), parts.to_vec());
+                    let first = if own { 6 } else { 5 };
+                    let parts = p.get(first..).unwrap_or_default().to_vec();
+                    return group(Kind::Cloud, parts, at(first));
                 }
-                ("Library", "Mail") => return (Place::Group(Kind::Apps), named("Mail", &p[5..])),
+                ("Library", "Mail") => return group(Kind::Apps, named("Mail", &p[5..]), at(4)),
                 _ => {}
             }
             if let Some(d) = p.iter().position(|x| x.ends_with(".discardedCaches"))
@@ -231,7 +230,10 @@ impl Sorter {
             {
                 let mut parts = vec![STUCK, p[d + 2], p[d + 1]];
                 parts.extend(&p[d + 3..]);
-                return (Place::Group(Kind::System), parts);
+                return Spot {
+                    ours: 2,
+                    ..group(Kind::System, parts, p[d + 2])
+                };
             }
         }
         if at(2) == "containers" && at(3) == "Bundle" && is_uuid(at(5)) {
@@ -240,9 +242,9 @@ impl Sorter {
             {
                 self.programs.insert(p[5].into(), name.into());
             }
-            return (Place::Folder(p[5]), named("App", &p[6..]));
+            return spot(Place::Folder(p[5]), named("App", &p[6..]), p[5]);
         }
-        (Place::Group(Kind::System), with_name(&p[2..]))
+        group(Kind::System, with_name(&p[2..]), at(2))
     }
 
     /// Without the cable, the app of a folder is guessed from typical files inside.
@@ -314,7 +316,7 @@ impl Sorter {
             let id = id.replace('~', ".");
             let name = apple_app(&id).or_else(|| closest(&id, &seen));
             let name = name.unwrap_or(&id).to_owned();
-            self.cloud.kids.entry(name).or_default().merge(branch);
+            self.cloud.insert(name, branch);
         }
     }
 
@@ -338,11 +340,11 @@ impl Sorter {
             });
             let name = name.unwrap_or_else(|| {
                 let start: String = uuid.chars().take(8).collect();
-                format!("Unidentified app ({start})")
+                format!("{UNKNOWN} ({start})")
             });
             self.apps.size += branch.size;
             self.apps.files += branch.files;
-            self.apps.kids.entry(name).or_default().merge(branch);
+            self.apps.insert(name, branch);
         }
     }
 
@@ -356,7 +358,10 @@ impl Sorter {
         let Some(videos) = self.photos.kids.get_mut("Videos") else {
             return;
         };
-        let mut live = Branch::default();
+        let mut live = Branch {
+            at: videos.at.clone(),
+            ..Default::default()
+        };
         let found = videos
             .kids
             .extract_if(|n, _| extension(n) == "mov" && photos.contains(&base(n)));
@@ -368,8 +373,7 @@ impl Sorter {
         videos.size -= live.size;
         videos.files -= live.files;
         if live.size > 0 {
-            let name = "Live Photos (video part)".to_owned();
-            self.photos.kids.insert(name, live);
+            self.photos.kids.insert(LIVE.into(), live);
         }
     }
 
@@ -414,7 +418,7 @@ impl Sorter {
         let missing = used.saturating_sub(seen);
         if missing > (used / 200).max(50_000_000) {
             let mut branch = Branch::default();
-            branch.add(&[], missing);
+            branch.add(&[], missing, Real::default());
             groups.push((rest, Kind::Rest, branch));
         }
         let about_text = [
@@ -580,7 +584,7 @@ fn cut<'a>(s: &'a str, end: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::find;
+    use crate::tree::{ROOT, find};
 
     const G: u64 = 1_000_000_000;
 
@@ -590,6 +594,8 @@ mod tests {
             name: name.into(),
             app,
             data,
+            app_path: format!("/private/var/containers/Bundle/Application/{id}/{name}.app"),
+            data_path: String::new(),
         }
     }
 
@@ -666,7 +672,7 @@ mod tests {
 
     #[test]
     fn an_app_and_all_inside_share_the_colour_of_its_icon() {
-        use crate::{colors::Tint, tree::ROOT};
+        use crate::colors::Tint;
         let green = [37, 211, 102];
         let apps = [app("x", "Green", G, 2 * G), app("y", "Other", G, 0)];
         let files = [("/DCIM/100APPLE/A.MOV".into(), G, G)];
@@ -689,13 +695,83 @@ mod tests {
     }
 
     #[test]
+    fn every_file_is_where_the_iphone_has_it() {
+        let uuid = |n: u32| format!("{n:08}-1111-2222-3333-444444444444");
+        let bundle = "/private/var/containers/Bundle/Application";
+        let data = "/private/var/mobile/Containers/Data/Application";
+        let shared = "/private/var/mobile/Containers/Shared/AppGroup";
+        let library = "/private/var/mobile/Library";
+        let stuck = "com.apple.cache_delete";
+        let paths = [
+            "/System/Library/a.dylib".to_owned(),
+            "/private/var/mobile/Media/DCIM/100APPLE/IMG_1.HEIC".into(),
+            "/private/var/mobile/Media/DCIM/100APPLE/IMG_1.MOV".into(),
+            "/private/var/mobile/Media/DCIM/100APPLE/IMG_2.MOV".into(),
+            "/private/var/mobile/Media/PhotoData/Thumbnails/1.ithmb".into(),
+            "/private/var/mobile/Media/Recordings/a.m4a".into(),
+            "/private/var/MobileAsset/AssetsV2/voices.asset".into(),
+            format!("{bundle}/{}/Chat.app/Chat", uuid(1)),
+            format!("{data}/{}/Library/x.db", uuid(2)),
+            // Two folders of the same app, with things that have the same name.
+            format!("{shared}/{}/Library/x.db", uuid(3)),
+            format!("{shared}/{}/Library/only-3.db", uuid(3)),
+            format!("{shared}/{}/Library/x.db", uuid(4)),
+            format!("{shared}/{}/Media/only-4.db", uuid(4)),
+            format!("{library}/SMS/Attachments/a.mov"),
+            format!("{library}/Mail/b.emlx"),
+            format!("{library}/Mobile Documents/com~apple~CloudDocs/Work/c.key"),
+            format!("{library}/Mobile Documents/iCloud~com~example~Chat/d.zip"),
+            format!("{library}/Caches/{stuck}/x.discardedCaches/0/com.a.b/e.bin"),
+            format!("{library}/Caches/{stuck}/x.discardedCaches/1/com.a.b/e.bin"),
+            format!("{library}/Caches/{stuck}/y.discardedCaches/1/com.a.b/e.bin"),
+            format!("{library}/Caches/{stuck}/y.discardedCaches/1/com.a.b/f/g.bin"),
+        ];
+        let mut s = Sorter {
+            known: (1..5).map(|n| (uuid(n), "Chat".to_owned())).collect(),
+            ..Default::default()
+        };
+        paths.iter().for_each(|p| s.file(p, G, G));
+        let t = s.finish(Details::default(), 0, "", Source::Report).tree;
+
+        let id = |names: &[&str]| {
+            names.iter().fold(ROOT, |at, name| {
+                let mut kids = t[at].children.iter();
+                *kids.find(|&&c| t[c].name == *name).unwrap()
+            })
+        };
+        let (mut found, mut pending) = (vec![], vec![ROOT]);
+        while let Some(id) = pending.pop() {
+            pending.extend(&t[id].children);
+            if t[id].children.is_empty() {
+                let places = t.places(id);
+                assert_eq!(places.len() as u32, t[id].files, "{places:?}");
+                found.extend(places);
+            }
+        }
+        found.sort();
+        let mut paths = paths.to_vec();
+        paths.sort();
+        assert_eq!(found, paths);
+
+        let places = |names: &[&str]| t.places(id(names));
+        assert!(places(&["Apps"]).is_empty());
+        let camera = "/private/var/mobile/Media/DCIM";
+        assert_eq!(places(&["Photos and videos", "Videos"]), [camera]);
+        // The app, in all of its folders.
+        assert_eq!(places(&["Apps", "Chat"]).len(), 4);
+        let mut both = places(&["Apps", "Chat", "Shared data"]);
+        both.sort();
+        assert_eq!(both, [3, 4].map(|n| format!("{shared}/{}", uuid(n))));
+    }
+
+    #[test]
     fn a_uuid_in_a_system_path_is_not_taken_for_an_app() {
         let mut s = Sorter::default();
         let uuid = "AAAAAAAA-1111-2222-3333-444444444444";
         let path = format!("/private/var/containers/Data/System/{uuid}/x");
-        let place = s.classify(&path).0;
+        let place = s.classify(&path).place;
         assert!(matches!(place, Place::Group(Kind::System)));
-        let place = s.classify("/var/mobile/Media/DCIM/100APPLE/a.heic").0;
+        let place = s.classify("/var/mobile/Media/DCIM/100APPLE/a.heic").place;
         assert!(matches!(place, Place::Group(Kind::Photos)));
     }
 }

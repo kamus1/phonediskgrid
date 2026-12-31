@@ -34,10 +34,16 @@ pub fn margin(p: &Palette, left: i8, right: i8, top: i8, bottom: i8) -> Frame {
 /// A strip at the top of the window. When its content grows it takes one more frame to be drawn
 /// in full, and egui does not ask for it: without this, a blank strip stays until the mouse moves.
 pub fn top<R>(name: &str, frame: Frame, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let shown = egui::Panel::top(name)
-        .frame(frame)
-        .show_separator_line(false)
-        .show(ui, add);
+    strip(egui::Panel::top(name), frame, ui, add)
+}
+
+/// The same, at the bottom.
+pub fn bottom<R>(name: &str, frame: Frame, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    strip(egui::Panel::bottom(name), frame, ui, add)
+}
+
+fn strip<R>(panel: egui::Panel, frame: Frame, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let shown = panel.frame(frame).show_separator_line(false).show(ui, add);
     let id = shown.response.id.with("tall");
     let tall = shown.response.rect.height();
     let before = ui.data_mut(|d| d.get_temp::<f32>(id));
@@ -69,6 +75,22 @@ pub fn button(ui: &mut Ui, name: &str, main: bool, p: &Palette) -> Response {
     }
     ui.painter()
         .galley(rect.center() - words.size() / 2.0, words, ink);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A small button, for the inside of a card.
+pub fn small_button(ui: &mut Ui, name: &str, p: &Palette) -> Response {
+    let words = ui
+        .painter()
+        .layout_no_wrap(name.into(), strong(12.5), p.ink);
+    let (rect, r) = ui.allocate_exact_size(words.size() + vec2(16.0, 8.0), Sense::click());
+    describe(&r, Role::Button, name);
+    let over = r.hovered() || r.has_focus();
+    let line = Stroke::new(1.0, if over { p.muted } else { p.line });
+    ui.painter()
+        .rect(rect, 6, p.raised, line, StrokeKind::Inside);
+    ui.painter()
+        .galley(rect.center() - words.size() / 2.0, words, p.ink);
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 

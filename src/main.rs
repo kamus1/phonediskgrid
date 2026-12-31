@@ -1,7 +1,9 @@
 // On Windows, no black console behind the window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod advice;
 mod app;
+mod branch;
 mod colors;
 mod map;
 mod models;
