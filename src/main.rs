@@ -26,13 +26,15 @@ use eframe::egui;
 fn main() -> eframe::Result {
     let mut window = egui::ViewportBuilder::default()
         .with_app_id("phonediskgrid")
-        .with_inner_size([1220.0, 800.0])
+        .with_inner_size([1160.0, 680.0])
         .with_min_inner_size([760.0, 480.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         window = window.with_icon(icon);
     }
     let options = eframe::NativeOptions {
         viewport: window,
+        // Windows would put it where it does not fit in a small screen.
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(

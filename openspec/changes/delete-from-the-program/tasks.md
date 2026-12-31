@@ -9,4 +9,9 @@
     10 s, and the next ones 0.2 s
 - [x] The question shows the picture, and a Live Photo goes away whole
 - [x] After deleting or scanning again, the window stays in the same place
-- [ ] By hand: delete an app, a photo, a video and a Live Photo that nobody needs from a real iPhone
+- [x] By hand, on Linux: delete what nobody needs from a real iPhone
+- [x] The same on Windows, through its own driver for phones, which has the camera mode there
+  - The camera mode does not know the iPhone by the same number as the cable, but by its serial number
+  - On a Windows 11 in a virtual machine, with a real iPhone, it was sure of 17 of 17. The first one of a month takes up
+    to 14 s, and the next ones 0.2 s
+- [ ] By hand, on Windows: delete an app, a photo, a video and a Live Photo that nobody needs from a real iPhone

@@ -1,6 +1,7 @@
 //! The camera mode of the iPhone (PTP), where iOS lets a computer delete a photo and keeps the Photos app in
-//! order. Everything here is about one photo: finding it without a doubt, and asking for it to be deleted.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+//! order. Everything here is about one photo: finding it without a doubt, and asking for it to be deleted. How
+//! to speak with the iPhone is of each system.
+#![cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,23 +20,30 @@ const READY_WAIT: Duration = Duration::from_secs(20);
 /// In seconds: each one rounds the dates in its own way.
 const SAME_MOMENT: i64 = 2;
 
-const OPEN: u16 = 0x1002;
-const CLOSE: u16 = 0x1003;
+const WHO: u16 = 0x1001;
 const STORES: u16 = 0x1004;
 const LIST: u16 = 0x1007;
 const ABOUT: u16 = 0x1008;
 const DELETE: u16 = 0x100b;
 
 const OK: u16 = 0x2001;
-const ALREADY_OPEN: u16 = 0x201e;
 const FOLDER: u16 = 0x3001;
 /// Instead of a folder, what is outside of all of them.
 const TOP: u32 = u32::MAX;
 
-/// What goes to the iPhone and comes from it.
-pub trait Line {
-    fn send(&mut self, data: &[u8]) -> Result<(), String>;
-    fn receive(&mut self, wait: Duration) -> Result<Vec<u8>, String>;
+/// Asks something to the iPhone, by its number and with what it is about. What comes back is its answer, and the
+/// data that came with it.
+trait Ask {
+    fn ask(&mut self, what: u16, about: &[u32], wait: Duration) -> Result<(u16, Vec<u8>), String>;
+}
+
+/// Which iPhone it has to be. The cable knows it by the first one, and the camera mode by the other: the serial
+/// number that it has in its settings.
+#[derive(Clone, Debug)]
+pub struct Who {
+    #[cfg_attr(windows, allow(dead_code))]
+    pub udid: String,
+    pub serial: String,
 }
 
 /// What is known of a photo or a video, to find it here. The camera mode shows a HEIC as a JPG, some with
@@ -81,26 +89,54 @@ impl Thing {
         let format = u16::from_le_bytes(data.get(4..6)?.try_into().ok()?);
         let size = u32::from_le_bytes(data.get(8..12)?.try_into().ok()?).into();
         let mut rest = data.get(52..)?;
-        let mut next = || {
-            let (&long, after) = rest.split_first()?;
-            let bytes = after.get(..usize::from(long) * 2)?;
-            rest = &after[bytes.len()..];
-            let (units, _) = bytes.as_chunks::<2>();
-            let units: Vec<u16> = units.iter().map(|c| u16::from_le_bytes(*c)).collect();
-            Some(
-                String::from_utf16_lossy(&units)
-                    .trim_end_matches('\0')
-                    .to_owned(),
-            )
-        };
         Some(Self {
             handle,
             format,
             size,
-            name: next()?,
-            dates: [(); 2].map(|()| moment(next()?.get(..15)?, "%Y%m%dT%H%M%S")),
+            name: words(&mut rest)?,
+            dates: [(); 2].map(|()| moment(words(&mut rest)?.get(..15)?, "%Y%m%dT%H%M%S")),
         })
     }
+}
+
+/// The next words: how many letters, and then the letters.
+fn words(rest: &mut &[u8]) -> Option<String> {
+    let (&long, after) = rest.split_first()?;
+    let (bytes, after) = after.split_at_checked(usize::from(long) * 2)?;
+    *rest = after;
+    let (units, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = units.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    let words = String::from_utf16_lossy(&units);
+    Some(words.trim_end_matches('\0').to_owned())
+}
+
+/// Which iPhone it is, from what it says of itself.
+fn serial(about: &[u8]) -> Option<String> {
+    let mut rest = about.get(8..)?;
+    words(&mut rest)?;
+    rest = rest.get(2..)?;
+    // What it can do, in lists of numbers: how many, and then the numbers.
+    for _ in 0..5 {
+        let many = u32::from_le_bytes(*rest.first_chunk()?) as usize;
+        rest = rest.get(4 + many * 2..)?;
+    }
+    // Who made it, its model and its version.
+    for _ in 0..3 {
+        words(&mut rest)?;
+    }
+    words(&mut rest)
+}
+
+/// If what answers is that iPhone.
+fn is_it(phone: &mut impl Ask, who: &Who) -> Result<bool, String> {
+    let (answer, about) = phone.ask(WHO, &[], SHORT)?;
+    let same = |serial: String| !serial.is_empty() && plain(&serial) == plain(&who.serial);
+    Ok(answer == OK && serial(&about).is_some_and(same))
+}
+
+/// The same iPhone can be written with a hyphen, or without it.
+fn plain(udid: &str) -> String {
+    udid.trim_matches('\0').replace('-', "").to_lowercase()
 }
 
 /// The dates have the time of where the iPhone is, or was.
@@ -139,77 +175,14 @@ fn same(thing: &Thing, photo: &Sought) -> bool {
 /// What has been read of each thing, by its number: to ask for a whole month takes some seconds.
 pub type Known = HashMap<u32, Thing>;
 
-pub struct Camera<'a, L> {
-    line: L,
+struct Camera<'a, A> {
+    phone: A,
     known: &'a mut Known,
-    turn: u32,
-    rest: Vec<u8>,
 }
 
-impl<'a, L: Line> Camera<'a, L> {
-    fn open(line: L, known: &'a mut Known) -> Result<Self, String> {
-        let mut me = Self {
-            line,
-            known,
-            turn: 0,
-            rest: vec![],
-        };
-        let mut answer = me.ask(OPEN, &[1], SHORT)?.0;
-        if answer == ALREADY_OPEN {
-            // Somebody left without closing it.
-            me.ask(CLOSE, &[], SHORT)?;
-            answer = me.ask(OPEN, &[1], SHORT)?.0;
-        }
-        if answer == OK {
-            Ok(me)
-        } else {
-            Err(format!("the camera mode did not start, {answer:#x}"))
-        }
-    }
-
-    /// The answer of the iPhone, and the data that came with it.
+impl<A: Ask> Camera<'_, A> {
     fn ask(&mut self, what: u16, about: &[u32], wait: Duration) -> Result<(u16, Vec<u8>), String> {
-        // To open a session the number has to be 0.
-        self.turn = if what == OPEN { 0 } else { self.turn + 1 };
-        let mut data = ((12 + 4 * about.len()) as u32).to_le_bytes().to_vec();
-        data.extend(1u16.to_le_bytes());
-        data.extend(what.to_le_bytes());
-        data.extend(self.turn.to_le_bytes());
-        data.extend(about.iter().flat_map(|n| n.to_le_bytes()));
-        self.line.send(&data)?;
-        let mut found = vec![];
-        loop {
-            let (kind, code, turn, data) = self.next(wait)?;
-            match kind {
-                // What is left from before is not for this question.
-                _ if turn != self.turn => {}
-                2 => found = data,
-                3 => return Ok((code, found)),
-                _ => {}
-            }
-        }
-    }
-
-    /// The next whole message. It can come in several pieces, or two in the same one.
-    fn next(&mut self, wait: Duration) -> Result<(u16, u16, u32, Vec<u8>), String> {
-        loop {
-            if let Some(head) = self.rest.first_chunk::<12>() {
-                let four =
-                    |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
-                let two = |i: usize| u16::from_le_bytes([head[i], head[i + 1]]);
-                let (size, kind, code, turn) = (four(0) as usize, two(4), two(6), four(8));
-                if size < 12 {
-                    return Err("the iPhone sent something that cannot be understood".into());
-                }
-                if self.rest.len() >= size {
-                    let left = self.rest.split_off(size);
-                    let message = std::mem::replace(&mut self.rest, left);
-                    return Ok((kind, code, turn, message[12..].to_vec()));
-                }
-            }
-            let more = self.line.receive(wait)?;
-            self.rest.extend(more);
-        }
+        self.phone.ask(what, about, wait)
     }
 
     fn numbers(&mut self, what: u16, about: &[u32]) -> Result<Vec<u32>, String> {
@@ -336,138 +309,50 @@ impl<'a, L: Line> Camera<'a, L> {
     }
 }
 
-fn delete_with(line: impl Line, photo: &Sought, known: &mut Known) -> Result<(), String> {
-    let mut camera = Camera::open(line, known)?;
-    let result = camera.delete(photo);
-    let _ = camera.ask(CLOSE, &[], SHORT);
-    result
+/// Everything but deleting it.
+#[cfg(all(test, any(target_os = "linux", windows)))]
+pub fn rehearse(who: &Who, photo: &Sought, known: &mut Known) -> Result<(), String> {
+    let mut camera = Camera {
+        phone: system::open(who)?,
+        known,
+    };
+    camera.find(photo).map(|_| ())
 }
 
-#[cfg(all(test, target_os = "linux"))]
-pub use usb::rehearse;
 #[cfg(target_os = "linux")]
-pub use usb::{AVAILABLE, delete};
+#[path = "camera/linux.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "camera/windows.rs"]
+mod system;
+
+pub const AVAILABLE: bool = cfg!(any(target_os = "linux", windows));
+
+/// Finds the photo on that iPhone and deletes it. The reason, if it was not deleted.
+#[cfg(any(target_os = "linux", windows))]
+pub fn delete(who: &Who, photo: &Sought, known: &mut Known) -> Result<(), String> {
+    let phone = system::open(who)?;
+    Camera { phone, known }.delete(photo)
+}
 
 /// It needs what each system has for cameras.
-#[cfg(not(target_os = "linux"))]
-pub const AVAILABLE: bool = false;
-
-#[cfg(not(target_os = "linux"))]
-pub fn delete(_udid: &str, _photo: &Sought, _known: &mut Known) -> Result<(), String> {
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn delete(_who: &Who, _photo: &Sought, _known: &mut Known) -> Result<(), String> {
     Err("it cannot be done from this computer".into())
-}
-
-#[cfg(target_os = "linux")]
-mod usb {
-    use std::time::Duration;
-
-    use nusb::{
-        Endpoint, ErrorKind, Interface, MaybeFuture,
-        transfer::{Buffer, Bulk, Direction, In, Out, TransferError},
-    };
-
-    use super::{Known, Line, Sought, delete_with};
-
-    const APPLE: u16 = 0x05ac;
-    /// What the USB rules say that a camera is.
-    const CAMERA: (u8, u8, u8) = (6, 1, 1);
-    const PIECE: usize = 64 * 1024;
-
-    pub const AVAILABLE: bool = true;
-
-    /// Everything but deleting it.
-    #[cfg(test)]
-    pub fn rehearse(udid: &str, photo: &Sought, known: &mut Known) -> Result<(), String> {
-        let mut camera = super::Camera::open(open(udid)?, known)?;
-        let found = camera.find(photo).map(|_| ());
-        camera.ask(super::CLOSE, &[], super::SHORT)?;
-        found
-    }
-
-    struct Usb {
-        out: Endpoint<Bulk, Out>,
-        back: Endpoint<Bulk, In>,
-        _interface: Interface,
-    }
-
-    /// Finds the photo on that iPhone and deletes it. The reason, if it was not deleted.
-    pub fn delete(udid: &str, photo: &Sought, known: &mut Known) -> Result<(), String> {
-        delete_with(open(udid)?, photo, known)
-    }
-
-    fn open(udid: &str) -> Result<Usb, String> {
-        let words = |e: nusb::Error| {
-            match e.kind() {
-            ErrorKind::Busy => {
-                "another program is using its camera mode. Eject it in the file manager and try again".into()
-            }
-            ErrorKind::PermissionDenied => "this computer does not let the camera mode be used".into(),
-            _ => e.to_string(),
-        }
-        };
-        let plain = |s: &str| s.replace('-', "").to_lowercase();
-        let mut all = nusb::list_devices().wait().map_err(words)?;
-        let phone = all
-            .find(|d| {
-                let serial = d.serial_number().map(|s| plain(s.trim_matches('\0')));
-                d.vendor_id() == APPLE && serial == Some(plain(udid))
-            })
-            .ok_or("the iPhone is not plugged in")?;
-        let phone = phone.open().wait().map_err(words)?;
-        let missing = "it does not have a camera mode now";
-        let setup = phone.active_configuration().map_err(|_| missing)?;
-        let camera = setup
-            .interface_alt_settings()
-            .find(|i| (i.class(), i.subclass(), i.protocol()) == CAMERA)
-            .ok_or(missing)?;
-        let bulk = |way: Direction| {
-            let mut all = camera.endpoints();
-            let found = all.find(|e| {
-                e.transfer_type() == nusb::descriptors::TransferType::Bulk && e.direction() == way
-            });
-            found.map(|e| e.address()).ok_or(missing)
-        };
-        let (out, back) = (bulk(Direction::Out)?, bulk(Direction::In)?);
-        let number = camera.interface_number();
-        let interface = phone.claim_interface(number).wait().map_err(words)?;
-        Ok(Usb {
-            out: interface.endpoint(out).map_err(words)?,
-            back: interface.endpoint(back).map_err(words)?,
-            _interface: interface,
-        })
-    }
-
-    fn words(e: TransferError) -> String {
-        match e {
-            TransferError::Cancelled => "it takes too long to answer".into(),
-            TransferError::Disconnected => "it was unplugged".into(),
-            other => other.to_string(),
-        }
-    }
-
-    impl Line for Usb {
-        fn send(&mut self, data: &[u8]) -> Result<(), String> {
-            let sent = self.out.transfer_blocking(Buffer::from(data), super::SHORT);
-            sent.status.map_err(words)
-        }
-
-        fn receive(&mut self, wait: Duration) -> Result<Vec<u8>, String> {
-            let got = self.back.transfer_blocking(Buffer::new(PIECE), wait);
-            got.status.map_err(words)?;
-            Ok(got.buffer.into_vec())
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
 
     const NOW: i64 = 1_798_700_000;
 
-    fn delete_with(line: impl Line, photo: &Sought) -> Result<(), String> {
-        super::delete_with(line, photo, &mut Known::new())
+    fn delete_with(phone: impl Ask, photo: &Sought) -> Result<(), String> {
+        remember_with(phone, photo, &mut Known::new())
+    }
+
+    fn remember_with(phone: impl Ask, photo: &Sought, known: &mut Known) -> Result<(), String> {
+        Camera { phone, known }.delete(photo)
     }
 
     /// An iPhone that only knows how to answer the camera mode.
@@ -475,7 +360,6 @@ mod tests {
         things: Vec<Thing>,
         /// The folder of each one.
         inside: Vec<u32>,
-        answers: VecDeque<u8>,
         deleted: Vec<u32>,
         asked: usize,
         /// What it answers to a deletion.
@@ -485,8 +369,6 @@ mod tests {
         /// Changes this one right before it is asked about for the second time.
         restless: Option<u32>,
         seen: Vec<u32>,
-        open: bool,
-        left_open: bool,
     }
 
     fn date(at: i64) -> String {
@@ -499,15 +381,12 @@ mod tests {
             let mut me = Self {
                 things: vec![],
                 inside: vec![],
-                answers: VecDeque::new(),
                 deleted: vec![],
                 asked: 0,
                 says: OK,
                 whole: true,
                 restless: None,
                 seen: vec![],
-                open: false,
-                left_open: false,
             };
             for &(name, at) in photos {
                 let month = format!("{}_a", Local.timestamp_opt(at, 0).unwrap().format("%Y%m"));
@@ -533,14 +412,6 @@ mod tests {
             handle
         }
 
-        fn say(&mut self, kind: u16, code: u16, turn: u32, data: &[u8]) {
-            self.answers.extend((12 + data.len() as u32).to_le_bytes());
-            self.answers.extend(kind.to_le_bytes());
-            self.answers.extend(code.to_le_bytes());
-            self.answers.extend(turn.to_le_bytes());
-            self.answers.extend(data);
-        }
-
         fn names(&self) -> Vec<&str> {
             let all = self
                 .things
@@ -550,38 +421,25 @@ mod tests {
         }
     }
 
-    impl Line for &mut Fake {
-        fn send(&mut self, data: &[u8]) -> Result<(), String> {
-            let four = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
-            let (what, turn) = ((four(4) >> 16) as u16, four(8));
-            assert_eq!(four(0) as usize, data.len());
+    impl Ask for &mut Fake {
+        fn ask(&mut self, what: u16, on: &[u32], _: Duration) -> Result<(u16, Vec<u8>), String> {
             let numbers = |all: Vec<u32>| {
                 let all = std::iter::once(all.len() as u32).chain(all);
                 all.flat_map(u32::to_le_bytes).collect::<Vec<u8>>()
             };
-            let mut answer = OK;
+            let (mut answer, mut data) = (OK, vec![]);
             match what {
-                OPEN if self.left_open => {
-                    self.left_open = false;
-                    answer = ALREADY_OPEN;
-                }
-                OPEN => {
-                    assert_eq!(turn, 0);
-                    self.open = true;
-                }
-                CLOSE => self.open = false,
-                STORES => self.say(2, what, turn, &numbers(vec![7])),
+                STORES => data = numbers(vec![7]),
                 LIST => {
-                    assert_eq!((four(12), four(16)), (7, 0));
+                    assert_eq!(on[..2], [7, 0]);
                     let all = self.things.iter().zip(&self.inside);
                     let all =
-                        all.filter(|(t, at)| **at == four(20) && !self.deleted.contains(&t.handle));
-                    let all = numbers(all.map(|(t, _)| t.handle).collect());
-                    self.say(2, what, turn, &all);
+                        all.filter(|(t, at)| **at == on[2] && !self.deleted.contains(&t.handle));
+                    data = numbers(all.map(|(t, _)| t.handle).collect());
                 }
                 ABOUT => {
                     self.asked += 1;
-                    let handle = four(12);
+                    let handle = on[0];
                     if self.seen.contains(&handle) && self.restless == Some(handle) {
                         self.things[handle as usize - 100].name = "IMG_9999.JPG".into();
                     }
@@ -606,7 +464,7 @@ mod tests {
                                 about.push(units.len() as u8);
                                 about.extend(units.iter().flat_map(|u| u.to_le_bytes()));
                             }
-                            self.say(2, what, turn, &about);
+                            data = about;
                         }
                         None => answer = 0x2009,
                     }
@@ -614,8 +472,8 @@ mod tests {
                 DELETE => {
                     answer = self.says;
                     if answer == OK {
-                        self.deleted.push(four(12));
-                        let name = self.things[four(12) as usize - 100].name.clone();
+                        self.deleted.push(on[0]);
+                        let name = self.things[on[0] as usize - 100].name.clone();
                         let pair = |t: &&Thing| self.whole && stem(&t.name) == stem(&name);
                         let pair: Vec<_> =
                             self.things.iter().filter(pair).map(|t| t.handle).collect();
@@ -624,17 +482,7 @@ mod tests {
                 }
                 other => panic!("nobody has to ask for {other:#x}"),
             }
-            self.say(3, answer, turn, &[]);
-            Ok(())
-        }
-
-        /// In pieces that do not match the messages, like the real one.
-        fn receive(&mut self, _wait: Duration) -> Result<Vec<u8>, String> {
-            let some = self.answers.len().min(37);
-            if some == 0 {
-                return Err("it does not answer".into());
-            }
-            Ok(self.answers.drain(..some).collect())
+            Ok((answer, data))
         }
     }
 
@@ -667,11 +515,9 @@ mod tests {
             let mut phone = Fake::new(&photos);
             assert_eq!(delete_with(&mut phone, &photo(name, at)), Ok(()));
             assert_eq!(phone.names(), [gone]);
-            assert!(!phone.open, "the session is closed");
         }
         // It does not ask about the photos of the other months.
         let mut phone = Fake::new(&photos);
-        phone.left_open = true;
         delete_with(&mut phone, &photo("IMG_4.HEIC", NOW - MONTH)).unwrap();
         assert_eq!(phone.names(), ["IMG_4.JPG"]);
         assert_eq!(phone.asked, 3 + 1 + 1);
@@ -734,7 +580,6 @@ mod tests {
             change(&mut phone);
             let why = delete_with(&mut phone, &photo(name, NOW)).unwrap_err();
             assert_eq!(phone.deleted, [], "{why}");
-            assert!(!phone.open);
             why
         };
         let nothing = |_: &mut Fake| {};
@@ -780,9 +625,9 @@ mod tests {
         let names: Vec<_> = (0..50).map(|i| format!("IMG_{i}.JPG")).collect();
         let photos: Vec<_> = names.iter().map(|n| (&**n, NOW)).collect();
         let (mut phone, mut known) = (Fake::new(&photos), Known::new());
-        super::delete_with(&mut phone, &photo("IMG_7.HEIC", NOW), &mut known).unwrap();
+        remember_with(&mut phone, &photo("IMG_7.HEIC", NOW), &mut known).unwrap();
         assert_eq!(phone.asked, 1 + 50 + 1);
-        super::delete_with(&mut phone, &photo("IMG_8.HEIC", NOW), &mut known).unwrap();
+        remember_with(&mut phone, &photo("IMG_8.HEIC", NOW), &mut known).unwrap();
         assert_eq!(phone.asked, 52 + 1);
         assert_eq!(phone.names(), ["IMG_7.JPG", "IMG_8.JPG"]);
 
@@ -790,9 +635,9 @@ mod tests {
         phone.things[10].name = "IMG_50.JPG".into();
         phone.things[20].name = "IMG_9.JPG".into();
         let ninth = photo("IMG_9.HEIC", NOW);
-        assert!(super::delete_with(&mut phone, &ninth, &mut known).is_err());
+        assert!(remember_with(&mut phone, &ninth, &mut known).is_err());
         assert_eq!(phone.names().len(), 2);
-        super::delete_with(&mut phone, &ninth, &mut known).unwrap();
+        remember_with(&mut phone, &ninth, &mut known).unwrap();
         assert_eq!(phone.names(), ["IMG_7.JPG", "IMG_8.JPG", "IMG_9.JPG"]);
         assert!(phone.deleted.contains(&120));
     }
@@ -814,25 +659,48 @@ mod tests {
     }
 
     #[test]
-    fn what_cannot_be_understood_is_an_error() {
-        struct Noise(Vec<Vec<u8>>);
-        impl Line for Noise {
-            fn send(&mut self, _: &[u8]) -> Result<(), String> {
-                Ok(())
-            }
-            fn receive(&mut self, _: Duration) -> Result<Vec<u8>, String> {
-                self.0.pop().ok_or("it does not answer".into())
-            }
-        }
-        for noise in [
-            vec![],
-            vec![vec![0; 40]],
-            vec![vec![255; 40]],
-            vec![vec![], vec![3]],
-        ] {
-            assert!(delete_with(Noise(noise), &photo("IMG_1.HEIC", NOW)).is_err());
-        }
+    fn what_cannot_be_understood_is_nothing() {
         assert_eq!(Thing::read(1, &[1; 52]), None);
         assert_eq!(Thing::read(1, &[200; 80]), None);
+        for size in 0..300 {
+            assert_eq!(serial(&vec![255; size]), None);
+        }
+    }
+
+    #[test]
+    fn says_which_iphone_it_is() {
+        let text = |words: &str| {
+            let units: Vec<u16> = words.encode_utf16().chain([0]).collect();
+            let bytes = units.iter().flat_map(|u| u.to_le_bytes());
+            std::iter::once(units.len() as u8)
+                .chain(bytes)
+                .collect::<Vec<u8>>()
+        };
+        let list = |many: u32| [many.to_le_bytes().to_vec(), vec![7; many as usize * 2]].concat();
+        let mut about = vec![0; 8];
+        about.extend(text("microsoft.com: 1.0"));
+        about.extend([0, 0]);
+        about.extend([12, 0, 3, 1, 40].map(list).concat());
+        about.extend(["Apple Inc.", "Apple iPhone", "18.1"].map(text).concat());
+        about.extend(text("F2LX12AB"));
+        assert_eq!(serial(&about).as_deref(), Some("F2LX12AB"));
+        struct Says(Vec<u8>);
+        impl Ask for Says {
+            fn ask(&mut self, what: u16, _: &[u32], _: Duration) -> Result<(u16, Vec<u8>), String> {
+                assert_eq!(what, WHO);
+                Ok((OK, self.0.clone()))
+            }
+        }
+        let is_it = |about: &[u8], serial: &str| {
+            let (udid, serial) = ("00008000-12AB".into(), serial.into());
+            super::is_it(&mut Says(about.to_vec()), &Who { udid, serial }).unwrap()
+        };
+        assert!(is_it(&about, "F2LX12AB"));
+        assert!(!is_it(&about, "F2LX12AC"));
+        // If nobody knows, it is not that one.
+        assert!(!is_it(&about, "") && !is_it(&[], ""));
+        for cut in 0..about.len() {
+            assert_eq!(serial(&about[..cut]), None);
+        }
     }
 }

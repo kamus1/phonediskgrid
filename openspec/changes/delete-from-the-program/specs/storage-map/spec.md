@@ -40,7 +40,7 @@ The program SHALL delete an app from the iPhone, with all its data, with the ser
 
 ### Requirement: Delete a photo or a video
 The program SHALL delete a photo or a video by asking the iPhone for it in its camera mode, which leaves the Photos app in
-order, and never by deleting its file. For now, only on Linux.
+order, and never by deleting its file. On Linux and on Windows; not on Mac for now.
 
 #### Scenario: Confirm
 - **WHEN** the option to delete is chosen
@@ -51,6 +51,10 @@ order, and never by deleting its file. For now, only on Linux.
 - **WHEN** the camera mode does not have exactly one of the same kind, with the same name or exact size, and taken at the
   same moment, or the file is not the one that was read
 - **THEN** nothing is deleted, and the window says why
+
+#### Scenario: The right iPhone
+- **WHEN** what answers in the camera mode does not say that it is the iPhone that was read
+- **THEN** nothing is deleted, and the window says that it is not plugged in
 
 #### Scenario: Deleted
 - **WHEN** the file is not on the iPhone any more

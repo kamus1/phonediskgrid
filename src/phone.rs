@@ -754,6 +754,17 @@ async fn sought(afc: &mut AfcClient, path: &str) -> Result<Option<camera::Sought
     }))
 }
 
+async fn who(provider: &UsbmuxdProvider) -> Result<camera::Who, IdeviceError> {
+    let mut lockdown = open::<LockdownClient>(provider).await?;
+    let key = patiently!(provider.get_pairing_file())?;
+    lockdown.start_session(&key).await?;
+    let serial = lockdown.get_value(Some("SerialNumber"), None).await?;
+    Ok(camera::Who {
+        udid: provider.udid.clone(),
+        serial: serial.into_string().unwrap_or_default(),
+    })
+}
+
 /// The same, with a photo or a video of the camera roll.
 async fn delete_photo(
     provider: &UsbmuxdProvider,
@@ -767,7 +778,7 @@ async fn delete_photo(
             "{name} was not deleted: the iPhone does not have it like that any more. Scan again."
         )));
     }
-    let udid = provider.udid.clone();
+    let who = who(provider).await?;
     let Some(sought) = sought(&mut afc, &photo.path).await? else {
         return Ok(Err(format!(
             "{name} was not deleted: iOS does not let it be read."
@@ -776,7 +787,7 @@ async fn delete_photo(
     let known = known.clone();
     let answer = tokio::task::spawn_blocking(move || {
         let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
-        camera::delete(&udid, &sought, &mut known)
+        camera::delete(&who, &sought, &mut known)
     });
     let answer = answer.await;
     let answer = answer.unwrap_or_else(|e| Err(e.to_string()));
@@ -1211,13 +1222,14 @@ mod tests {
     }
 
     /// With an iPhone, deletes nothing: cargo test --release -- --ignored --nocapture real_camera
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[tokio::test]
     #[ignore]
     async fn real_camera() {
         let d = plugged().await.unwrap().unwrap();
         let provider = d.to_provider(UsbmuxdAddr::from_env_var().unwrap(), "phonediskgrid");
         let mut afc = open::<AfcClient>(&provider).await.unwrap();
+        let this = who(&provider).await.unwrap();
         let mut all = vec![];
         for folder in list(&mut afc, "/DCIM").await.unwrap() {
             all.extend(list(&mut afc, &folder).await.unwrap());
@@ -1237,8 +1249,16 @@ mod tests {
             }
             let path = &all[i * 7919 % all.len()];
             let once = std::time::Instant::now();
-            let photo = sought(&mut afc, path).await.unwrap().unwrap();
-            match camera::rehearse(&d.udid, &photo, &mut known) {
+            let Some(photo) = sought(&mut afc, path).await.unwrap() else {
+                let there = info(&mut afc, path).await.unwrap();
+                let what = there.map(|i| (i.file, i.size > 0, i.blocks > 0));
+                let end = path.rsplit('.').next().unwrap();
+                *doubts
+                    .entry(format!("cannot be read: {end} {what:?}"))
+                    .or_insert(0) += 1;
+                continue;
+            };
+            match camera::rehearse(&this, &photo, &mut known) {
                 Ok(()) => sure += 1,
                 Err(why) => *doubts.entry(why).or_insert(0) += 1,
             }
