@@ -26,6 +26,8 @@ pub struct Node {
     pub name: String,
     pub size: u64,
     pub files: u32,
+    /// In seconds, the newest of what it has inside. 0 if it is not known.
+    pub modified: u32,
     pub kind: Kind,
     pub parent: Id,
     /// The colour of its app, as a position in `tints` plus one. Without app, 0.
@@ -58,7 +60,7 @@ impl Tree {
             tints: vec![],
             places: HashMap::new(),
         };
-        me.node("Everything".into(), 0, 0, Kind::Rest, ROOT);
+        me.node("Everything".into(), 0, 0, 0, Kind::Rest, ROOT);
         for (name, kind, branch) in groups {
             me.grow(name.into(), kind, branch, ROOT);
         }
@@ -67,12 +69,21 @@ impl Tree {
         me
     }
 
-    fn node(&mut self, name: String, size: u64, files: u32, kind: Kind, parent: Id) -> Id {
+    fn node(
+        &mut self,
+        name: String,
+        size: u64,
+        files: u32,
+        modified: u32,
+        kind: Kind,
+        parent: Id,
+    ) -> Id {
         let id = self.nodes.len() as Id;
         self.nodes.push(Node {
             name,
             size,
             files,
+            modified,
             kind,
             parent,
             tint: 0,
@@ -94,7 +105,14 @@ impl Tree {
         } else {
             kind
         };
-        let id = self.node(name, branch.size, branch.files, kind, parent);
+        let id = self.node(
+            name,
+            branch.size,
+            branch.files,
+            branch.modified,
+            kind,
+            parent,
+        );
         if !branch.at.is_empty() {
             self.places.insert(id, branch.at);
         }
@@ -106,6 +124,7 @@ impl Tree {
                 SMALL_FILES.into(),
                 branch.small,
                 branch.small_files,
+                branch.small_modified,
                 kind,
                 id,
             );
@@ -147,6 +166,8 @@ impl Tree {
         if id == ROOT {
             self.nodes[0].size = children.iter().map(|&c| self[c].size).sum();
             self.nodes[0].files = children.iter().map(|&c| self[c].files).sum();
+            let newest = children.iter().map(|&c| self[c].modified).max();
+            self.nodes[0].modified = newest.unwrap_or(0);
         }
         self.nodes[id as usize].children = children;
     }
@@ -224,6 +245,14 @@ impl Tree {
     }
 }
 
+/// In the camera roll, the name comes with its folder: 100APPLE/IMG_1.HEIC.
+pub fn short(n: &Node) -> &str {
+    match n.kind {
+        Kind::Photos | Kind::Video => n.name.rsplit('/').next().unwrap_or(&n.name),
+        _ => &n.name,
+    }
+}
+
 pub fn size_text(bytes: u64) -> String {
     let (mut n, mut unit) = (bytes as f64, 0);
     while n >= 999.5 && unit < 4 {
@@ -247,6 +276,14 @@ pub fn percent_text(part: u64, whole: u64) -> String {
     }
     let text = format!("{p:.1}");
     format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+pub fn date_text(modified: u32, how: &str) -> String {
+    let date = chrono::DateTime::from_timestamp_secs(modified.into());
+    let date = date.filter(|_| modified > 0);
+    date.map_or(String::new(), |d| {
+        d.with_timezone(&chrono::Local).format(how).to_string()
+    })
 }
 
 pub fn count_text(n: u32) -> String {
@@ -309,7 +346,13 @@ pub fn example(scale: u32) -> Phone {
         seed as f64 / 2147483647.0
     };
     let mut s = Sorter::default();
-    let mut put = |path: String, size: f64| s.file(&path, (size * M) as u64, (size * M) as u64);
+    let mut days = 0u32;
+    let mut put = |path: String, size: f64| {
+        // Dates from two years ago until the end of 2026, always the same.
+        days = (days * 37 + 11) % 730;
+        let modified = 1_798_700_000 - days * 86_400 - days * 977 % 80_000;
+        s.file(&path, (size * M) as u64, (size * M) as u64, modified);
+    };
 
     for i in 0..1800 * scale {
         let part = 1.0 / f64::from(scale);

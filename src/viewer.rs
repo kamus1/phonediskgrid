@@ -2,15 +2,18 @@
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Painter, PointerButton,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, emath::easing,
-    epaint::RectShape, pos2, text::LayoutJob, vec2,
+    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, epaint::RectShape,
+    pos2, text::LayoutJob, vec2,
 };
 
 use crate::{
     advice::how_to_delete,
+    list::List,
     map::{Layout, Look, Motion, Tile},
     theme::{Palette, strong, text},
-    tree::{Id, Kind, Node, Notice, Phone, ROOT, Source, Tree, percent_text, size_text},
+    tree::{
+        Id, Kind, Notice, Phone, ROOT, Source, Tree, date_text, percent_text, short, size_text,
+    },
     widgets::{self, describe, elided},
 };
 
@@ -20,6 +23,13 @@ const COPIED_SECONDS: f64 = 1.6;
 /// The folders that the card shows, when something is in many.
 const PLACES: usize = 3;
 
+/// How everything is shown.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Grid,
+    List,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum View {
     Contents,
@@ -28,8 +38,12 @@ enum View {
 
 pub struct Viewer {
     pub phone: Phone,
+    mode: Mode,
+    folders: List,
+    /// The folder that the grid is in.
     here: Id,
-    /// The file that the card is about. Without one, it is about `here`.
+    /// What the card is about: in the grid only a file, because folders are entered. Without one,
+    /// it is about `here`.
     chosen: Option<Id>,
     /// When the path was copied, to say so for a moment.
     copied: Option<f64>,
@@ -49,9 +63,12 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(phone: Phone) -> Self {
+    /// It opens the way it was being used `before`.
+    pub fn new(phone: Phone, before: Option<&Self>) -> Self {
         Self {
             phone,
+            mode: before.map_or(Mode::Grid, |b| b.mode),
+            folders: List::new(before.map(|b| &b.folders)),
             here: ROOT,
             chosen: None,
             copied: None,
@@ -68,10 +85,37 @@ impl Viewer {
     }
 
     fn enter(&mut self, id: Id) {
-        if !self.phone.tree[id].children.is_empty() {
+        if self.mode == Mode::List {
+            self.folders.open(id);
+            self.folders.reveal(&self.phone.tree, id);
+            self.chosen = Some(id);
+            self.copied = None;
+        } else if !self.phone.tree[id].children.is_empty() {
             self.here = id;
             self.chosen = None;
             self.copied = None;
+        }
+    }
+
+    /// Changes between the grid and the list, without losing the place.
+    fn change(&mut self, mode: Mode) {
+        self.mode = mode;
+        let tree = &self.phone.tree;
+        match mode {
+            Mode::List => {
+                let id = self.chosen.unwrap_or(self.here);
+                if id != ROOT {
+                    self.enter(id);
+                }
+            }
+            Mode::Grid => {
+                let Some(id) = self.chosen else { return };
+                if tree[id].children.is_empty() {
+                    self.here = tree[id].parent;
+                } else {
+                    self.enter(id);
+                }
+            }
         }
     }
 
@@ -176,7 +220,13 @@ impl Viewer {
     }
 
     fn crumbs(&mut self, ui: &mut Ui, p: &Palette) {
-        let path = self.phone.tree.path(self.here);
+        let here = if self.mode == Mode::Grid {
+            self.here
+        } else {
+            ROOT
+        };
+        let path = self.phone.tree.path(here);
+        let mut change = None;
         ui.horizontal(|ui| {
             // The words line up with the map, not the edge of the button.
             ui.add_space(-7.0);
@@ -216,50 +266,30 @@ impl Viewer {
                     self.enter(id);
                 }
             }
-            let n = &self.phone.tree[self.here];
+            let n = &self.phone.tree[here];
             let about = format!("{} · {}", size_text(n.size), self.phone.files_text(n.files));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(about).font(text(14.0)).color(p.muted));
+                let on = usize::from(self.mode == Mode::List);
+                change = widgets::tabs(ui, vec2(112.0, 30.0), ["Grid", "List"], on, p);
+                let about = ui.painter().layout_no_wrap(about, text(14.0), p.muted);
+                if about.size().x + 20.0 < ui.available_width() {
+                    ui.add_space(10.0);
+                    let (rect, _) = ui.allocate_exact_size(about.size(), Sense::hover());
+                    ui.painter().galley(rect.min, about, p.muted);
+                }
             });
         });
+        if let Some(tab) = change {
+            self.change([Mode::Grid, Mode::List][tab]);
+        }
     }
 
     fn list(&mut self, ui: &mut Ui, reports: bool, p: &Palette) -> bool {
-        let (bar, _) =
-            ui.allocate_exact_size(vec2(ui.available_width() - 8.0, 34.0), Sense::hover());
-        ui.painter().rect_filled(bar, 9, p.panel);
-        let side = ui.ctx().animate_bool_with_time_and_easing(
-            ui.scope_id().with("tab"),
-            self.view == View::Biggest,
-            0.16,
-            easing::cubic_out,
-        );
-        let half = vec2(bar.width() / 2.0 - 3.0, bar.height() - 6.0);
-        let knob = Rect::from_min_size(bar.min + vec2(3.0 + side * half.x, 3.0), half);
-        ui.painter().rect_filled(knob, 7, p.raised);
-        ui.painter()
-            .rect_stroke(knob, 7, Stroke::new(1.0, p.line), StrokeKind::Inside);
-        for (i, (view, name)) in [
-            (View::Contents, "Contents"),
-            (View::Biggest, "Biggest files"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let rect = Rect::from_min_size(bar.min + vec2(3.0 + i as f32 * half.x, 3.0), half);
-            let r = ui.interact(rect, ui.scope_id().with(("tab", i)), Sense::click());
-            describe(&r, Role::Button, name);
-            let on = self.view == view;
-            let (font, color) = if on {
-                (strong(13.0), p.ink)
-            } else {
-                (text(13.0), p.muted)
-            };
-            ui.painter()
-                .text(rect.center(), Align2::CENTER_CENTER, name, font, color);
-            if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                self.view = view;
-            }
+        let size = vec2(ui.available_width() - 8.0, 34.0);
+        let names = ["Contents", "Biggest files"];
+        let on = usize::from(self.view == View::Biggest);
+        if let Some(tab) = widgets::tabs(ui, size, names, on, p) {
+            self.view = [View::Contents, View::Biggest][tab];
         }
         ui.add_space(4.0);
 
@@ -527,6 +557,25 @@ impl Viewer {
         }
     }
 
+    /// The card, as tall as what it has inside but not more than `most`.
+    fn framed(&mut self, ui: &mut Ui, most: f32, p: &Palette) {
+        let frame = Frame::new().fill(p.panel).corner_radius(10);
+        frame
+            .inner_margin(Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                let shown = ScrollArea::vertical()
+                    .id_salt("card")
+                    .min_scrolled_height(self.card_height.min(most))
+                    .max_height(most)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.card(ui, p));
+                if self.card_height != shown.content_size.y {
+                    self.card_height = shown.content_size.y;
+                    ui.ctx().request_repaint();
+                }
+            });
+    }
+
     /// Where the chosen thing is, and how to delete it.
     fn card(&mut self, ui: &mut Ui, p: &Palette) {
         let id = self.chosen.unwrap_or(self.here);
@@ -551,6 +600,11 @@ impl Viewer {
             let at = pos2(rect.right() - size.size().x, y - size.size().y / 2.0);
             ui.painter().galley(at, size, p.ink);
         });
+
+        if n.modified > 0 && n.files == 1 {
+            let date = date_text(n.modified, "%-d %b %Y, %H:%M");
+            ui.label(title(&format!("Modified {date}")));
+        }
 
         let places = self.phone.tree.places(id);
         if !places.is_empty() {
@@ -605,7 +659,9 @@ impl Viewer {
                     || i.key_pressed(Key::Backspace)
                     || i.pointer.button_clicked(PointerButton::Extra1)
             });
-        if back {
+        if back && self.mode == Mode::List {
+            self.chosen = None;
+        } else if back {
             // At the top there is nowhere to go back to, but a file can be left.
             self.enter(self.phone.tree[self.here].parent);
         }
@@ -616,33 +672,38 @@ impl Viewer {
             .show_separator_line(false)
             .default_size(340.0)
             .size_range(260.0..=520.0)
-            .show(ui, |ui| {
-                if self.here != ROOT || self.chosen.is_some() {
-                    // Never more than half, so that the list can still be used.
-                    let most = ui.available_height() * 0.55;
+            .show(ui, |ui| match self.mode {
+                Mode::Grid => {
+                    if self.here != ROOT || self.chosen.is_some() {
+                        // Never more than half, so that the list can still be used.
+                        let most = ui.available_height() * 0.55;
+                        let around = Frame::new().inner_margin(Margin {
+                            right: 8,
+                            top: 8,
+                            ..Default::default()
+                        });
+                        widgets::bottom("card", around, ui, |ui| self.framed(ui, most, p));
+                    }
+                    self.list(ui, reports, p)
+                }
+                Mode::List if self.chosen.is_some() => {
+                    let most = ui.available_height() - 24.0;
                     let around = Frame::new().inner_margin(Margin {
                         right: 8,
-                        top: 8,
                         ..Default::default()
                     });
-                    widgets::bottom("card", around, ui, |ui| {
-                        let inside = Margin::symmetric(14, 12);
-                        let frame = Frame::new().fill(p.panel).corner_radius(10);
-                        frame.inner_margin(inside).show(ui, |ui| {
-                            let shown = ScrollArea::vertical()
-                                .id_salt("card")
-                                .min_scrolled_height(self.card_height.min(most))
-                                .max_height(most)
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| self.card(ui, p));
-                            if self.card_height != shown.content_size.y {
-                                self.card_height = shown.content_size.y;
-                                ui.ctx().request_repaint();
-                            }
-                        });
-                    });
+                    around.show(ui, |ui| self.framed(ui, most, p));
+                    false
                 }
-                self.list(ui, reports, p)
+                Mode::List => {
+                    let area = ScrollArea::vertical().id_salt("notes").auto_shrink(false);
+                    area.show(ui, |ui| {
+                        let words = "Click a row to see where it is and how to delete it.";
+                        ui.label(RichText::new(words).font(text(13.0)).color(p.muted));
+                        self.notes(ui, reports, p)
+                    })
+                    .inner
+                }
             });
         egui::CentralPanel::default()
             .frame(widgets::margin(p, 22, 6, 4, 20))
@@ -650,7 +711,22 @@ impl Viewer {
                 let left = ui.max_rect().left();
                 self.crumbs(ui, p);
                 ui.add_space(2.0);
-                self.map(ui, left, p);
+                match self.mode {
+                    Mode::Grid => self.map(ui, left, p),
+                    Mode::List => {
+                        let before = self.chosen;
+                        self.over_map = None;
+                        let area = ui.available_rect_before_wrap().with_min_x(left);
+                        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                        let (phone, chosen) = (&self.phone, &mut self.chosen);
+                        self.over_list = self.folders.show(&mut inside, phone, chosen, p);
+                        if self.chosen != before {
+                            self.copied = None;
+                            // The card was drawn before the list.
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
             });
         list.inner
     }
@@ -661,14 +737,6 @@ fn owner(tree: &Tree, id: Id) -> &str {
     let path = tree.path(tree[id].parent);
     let step = if tree[id].kind == Kind::Apps { 2 } else { 1 };
     path.get(step).map_or("", |&i| tree[i].name.as_str())
-}
-
-/// In the camera roll, the name comes with its folder: 100APPLE/IMG_1.HEIC.
-fn short(n: &Node) -> &str {
-    match n.kind {
-        Kind::Photos | Kind::Video => n.name.rsplit('/').next().unwrap_or(&n.name),
-        _ => &n.name,
-    }
 }
 
 fn lit(c: Color32) -> Color32 {

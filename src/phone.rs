@@ -31,8 +31,8 @@ use tokio::{
 use crate::{
     colors::{Colors, main_color},
     models,
-    report::Reader,
-    sort::{AppSize, Details, from_cable, is_uuid, shown_name},
+    report::{Reader, when},
+    sort::{AppSize, Details, Media, from_cable, is_uuid, shown_name},
     tree::Phone,
 };
 
@@ -417,11 +417,8 @@ impl Hands {
         Ok(Ok(from_cable(about, &files, &apps, colors)))
     }
 
-    /// Every file that iOS shows over the cable: path, space on the disk and exact size.
-    async fn media(
-        &self,
-        provider: &UsbmuxdProvider,
-    ) -> Result<Vec<(String, u64, u64)>, IdeviceError> {
+    /// Every file that iOS shows over the cable.
+    async fn media(&self, provider: &UsbmuxdProvider) -> Result<Vec<Media>, IdeviceError> {
         let shared = Arc::new(Mutex::new(Walk {
             pending: vec![Step::List("/".into())],
             ..Default::default()
@@ -739,7 +736,9 @@ struct Info {
     file: bool,
     blocks: u64,
     size: u64,
+    /// In nanoseconds.
     modified: i64,
+    created: i64,
 }
 
 /// None if iOS does not let this one be seen.
@@ -762,6 +761,7 @@ async fn info(afc: &mut AfcClient, path: &str) -> Result<Option<Info>, IdeviceEr
         blocks: number("st_blocks").max(0) as u64,
         size: number("st_size").max(0) as u64,
         modified: number("st_mtime"),
+        created: number("st_birthtime"),
     }))
 }
 
@@ -804,7 +804,7 @@ enum Step {
 struct Walk {
     pending: Vec<Step>,
     busy: usize,
-    files: Vec<(String, u64, u64)>,
+    files: Vec<Media>,
     bytes: u64,
 }
 
@@ -812,6 +812,8 @@ struct Walk {
 async fn walk(provider: UsbmuxdProvider, shared: Arc<Mutex<Walk>>) -> Result<(), IdeviceError> {
     let mut afc = open::<AfcClient>(&provider).await?;
     let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
+    let seconds = |nanos: i64| (nanos / 1_000_000_000).max(0) as u64;
+    let now = seconds(chrono::Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX));
     loop {
         let step = {
             let mut w = lock();
@@ -840,7 +842,12 @@ async fn walk(provider: UsbmuxdProvider, shared: Arc<Mutex<Walk>>) -> Result<(),
                             // Blocks, not size: a photo that is only in iCloud takes no space here.
                             let mut w = lock();
                             w.bytes += i.blocks * 512;
-                            w.files.push((path, i.blocks * 512, i.size));
+                            w.files.push(Media {
+                                path,
+                                size: i.blocks * 512,
+                                exact: i.size,
+                                modified: when(seconds(i.modified), seconds(i.created), now),
+                            });
                         }
                         _ => {}
                     }

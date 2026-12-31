@@ -21,6 +21,8 @@ So far it has only been tried on Linux, with an iPhone 13 (iOS 27.2.1).
 - **Scan over the cable:** photos and videos one by one, and the size of each app and of its data. System Data is a single block, because iOS does not show more than that.
 - **Full report:** every file in Apple's "Disk Space Diagnostics" report, with those in System Data. The program explains how to make one, and opens it from the iPhone or from a file. On Windows and Mac it can also be dropped on the window.
 
+Next to the grid there is a list, with folders that open in place and columns to sort by size, share, files or date.
+
 Click a file, or go into a block, to see its path on the iPhone, copy it, and read where on the iPhone it can be deleted.
 
 ## Work on it

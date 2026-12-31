@@ -7,7 +7,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::{
     app::App,
     phone::{Cable, Found, Job, Link, Order},
-    sort::{AppSize, Details, from_cable},
+    sort::{AppSize, Details, Media, from_cable},
     theme,
     tree::{Phone, example},
 };
@@ -54,9 +54,15 @@ fn scanned() -> Phone {
         free: 18_000 * M,
         system: 8_400 * M,
     };
+    let file = |path: String, size: u64, exact: u64| Media {
+        path,
+        size: size * M,
+        exact,
+        modified: 1_790_000_000 + exact as u32 * 90_000,
+    };
     let copy = "/PhotoData/CPL/storage/filecache/a.mov".to_owned();
-    let mut files = vec![(copy, 900 * M, 7)];
-    files.extend((0..40).map(|i| (format!("/DCIM/100APPLE/IMG_{i}.MOV"), 600 * M, 7 + i)));
+    let mut files = vec![file(copy, 900, 7)];
+    files.extend((0..40).map(|i| file(format!("/DCIM/100APPLE/IMG_{i}.MOV"), 600, 7 + i)));
     let app = |name: &str, app: u64, data: u64| AppSize {
         id: name.into(),
         name: name.into(),
@@ -143,6 +149,77 @@ fn the_card_says_where_a_file_is_and_how_to_delete_it() {
         "/private/var/containers/Bundle/Application/00000000-0000-0000-0000-000000000000",
     );
     shot(&mut h, "card-app-dark");
+}
+
+#[test]
+fn the_list_opens_folders_in_place_and_keeps_the_view() {
+    let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(example(1)));
+    // From inside of an app to the list, and there it is.
+    h.get_all_by_label("Apps").next().unwrap().click();
+    h.run();
+    h.get_by_label("WhatsApp").click();
+    h.run();
+    h.get_by_label("List").click();
+    h.run();
+    h.get_by_label("About WhatsApp");
+    h.get_by_label("Close WhatsApp");
+    h.get_by_label("Open Spotify");
+    let wide = |h: &Window| h.get_by_label("About WhatsApp").rect().width();
+    let before = wide(&h);
+    h.run_steps(10);
+    assert_eq!(wide(&h), before, "the card keeps its width");
+    shot(&mut h, "list-app-dark");
+
+    // The keys close it, go to the folder around it, and close that one too.
+    let top = |h: &Window, name: &str| h.get_all_by_label(name).last().unwrap().rect().top();
+    for (key, about) in [
+        (Key::ArrowLeft, "About WhatsApp"),
+        (Key::ArrowDown, "About Spotify"),
+        (Key::ArrowUp, "About WhatsApp"),
+        (Key::ArrowLeft, "About Apps"),
+        (Key::ArrowLeft, "About Apps"),
+    ] {
+        h.key_press(key);
+        h.run();
+        h.get_by_label(about);
+    }
+    assert!(h.query_by_label("WhatsApp").is_none());
+    assert!(top(&h, "Apps") < top(&h, "Photos and videos"));
+
+    // By size it starts with the biggest, and another click turns it around.
+    h.get_by_label("Sort by size").click();
+    h.run();
+    assert!(top(&h, "Apps") > top(&h, "Photos and videos"));
+    h.get_by_label("Sort by name").click();
+    h.run();
+    assert!(top(&h, "Apps") < top(&h, "iCloud Drive"));
+    assert!(top(&h, "iCloud Drive") < top(&h, "iOS"));
+    h.get_by_label("Open iCloud Drive").click();
+    h.run();
+    h.get_by_label("Open Work").click();
+    h.run();
+    h.get_by_label("talk.key").click();
+    h.run();
+    h.get_by_label("About talk.key");
+    h.get_by_label("Sort by modified").click();
+    h.run();
+    shot(&mut h, "list-file-dark");
+
+    // Back in the grid, it is in the folder of the file.
+    h.get_by_label("Grid").click();
+    h.run();
+    h.get_by_label("About talk.key");
+    h.get_by_label("Work");
+    assert!(h.query_by_label("Sort by size").is_none());
+
+    // Other data does not change the view.
+    h.get_by_label("List").click();
+    h.run();
+    h.state_mut().show(scanned());
+    h.run();
+    h.get_by_label("Sort by items");
+    h.get_by_label("What is in the grey block?");
+    shot(&mut h, "list-cable-dark");
 }
 
 #[test]
@@ -345,6 +422,20 @@ fn pictures() {
     h.hover_at(eframe::egui::pos2(5.0, 5.0));
     h.run();
     shot(&mut h, "card-photo-light");
+    let (mut h, _orders) = window(Theme::Light, NORMAL, Some(example(1)));
+    h.get_by_label("List").click();
+    h.run();
+    for name in ["Photos and videos", "Videos"] {
+        h.get_by_label(&format!("Open {name}")).click();
+        h.run();
+    }
+    h.get_by_label("100APPLE/IMG_0529V.MOV").click();
+    h.run();
+    shot(&mut h, "list-light");
+    let (mut h, _orders) = window(Theme::Dark, SMALL, Some(scanned()));
+    h.get_by_label("List").click();
+    h.run();
+    shot(&mut h, "list-small-dark");
     let (mut h, _orders) = window(Theme::Dark, SMALL, None);
     h.state_mut().link.status().cable = Cable::Unplugged;
     h.run();

@@ -53,13 +53,13 @@ impl App {
 
     #[cfg(test)]
     pub fn show(&mut self, phone: crate::tree::Phone) {
-        self.viewer = Some(Viewer::new(phone));
+        self.viewer = Some(Viewer::new(phone, self.viewer.as_ref()));
     }
 
     /// What does not need a click.
     fn advance(&mut self, ctx: &Context) {
         if let Some(phone) = self.link.result() {
-            self.viewer = Some(Viewer::new(phone));
+            self.viewer = Some(Viewer::new(phone, self.viewer.as_ref()));
         }
         let (ready, busy) = {
             let s = self.link.status();
@@ -103,7 +103,7 @@ impl App {
             }
             Ask::Report(found) => self.link.order(Order::Open(found)),
             Ask::Steps => self.steps = true,
-            Ask::Example => self.viewer = Some(Viewer::new(example(1))),
+            Ask::Example => self.viewer = Some(Viewer::new(example(1), None)),
             Ask::Choose if self.choosing.is_none() => {
                 let (send, receive) = mpsc::channel();
                 self.choosing = Some(receive);

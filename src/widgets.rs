@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Color32, CursorIcon, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response, Role,
-    Sense, Stroke, StrokeKind, Theme, Ui, WidgetInfo, pos2,
+    Sense, Stroke, StrokeKind, Theme, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -52,6 +52,43 @@ fn strip<R>(panel: egui::Panel, frame: Frame, ui: &mut Ui, add: impl FnOnce(&mut
         ui.ctx().request_repaint();
     }
     shown.inner
+}
+
+/// Two or more names side by side, with one chosen. Returns the one that was clicked.
+pub fn tabs<const N: usize>(
+    ui: &mut Ui,
+    size: Vec2,
+    names: [&str; N],
+    on: usize,
+    p: &Palette,
+) -> Option<usize> {
+    let (bar, r) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(bar, 9, p.panel);
+    let part = vec2((bar.width() - 6.0) / N as f32, bar.height() - 6.0);
+    let place = |i: f32| Rect::from_min_size(bar.min + vec2(3.0 + i * part.x, 3.0), part);
+    let side = ui
+        .ctx()
+        .animate_value_with_time(r.id.with("on"), on as f32, 0.16);
+    let line = Stroke::new(1.0, p.line);
+    ui.painter()
+        .rect(place(side), 7, p.raised, line, StrokeKind::Inside);
+    let mut clicked = None;
+    for (i, name) in names.into_iter().enumerate() {
+        let rect = place(i as f32);
+        let r = ui.interact(rect, r.id.with(i), Sense::click());
+        describe(&r, Role::Button, name);
+        let (font, color) = if i == on {
+            (strong(13.0), p.ink)
+        } else {
+            (text(13.0), p.muted)
+        };
+        let middle = egui::Align2::CENTER_CENTER;
+        ui.painter().text(rect.center(), middle, name, font, color);
+        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() && i != on {
+            clicked = Some(i);
+        }
+    }
+    clicked
 }
 
 /// A button with words. The `main` one of a place is filled.

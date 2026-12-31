@@ -5,6 +5,7 @@ mod advice;
 mod app;
 mod branch;
 mod colors;
+mod list;
 mod map;
 mod models;
 mod phone;

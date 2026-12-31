@@ -15,12 +15,22 @@ pub struct Real<'a> {
     pub at: &'a str,
 }
 
+/// What a file adds to the folders it is in.
+#[derive(Clone, Copy, Default)]
+pub struct File {
+    pub size: u64,
+    pub modified: u32,
+}
+
 #[derive(Default)]
 pub struct Branch {
     pub size: u64,
     pub files: u32,
+    /// When it was last modified, or the newest thing inside, in seconds. 0 if it is not known.
+    pub modified: u32,
     pub small: u64,
     pub small_files: u32,
+    pub small_modified: u32,
     pub kids: HashMap<String, Branch>,
     /// Its real path. Empty when it is the one above plus its name, or when it has none.
     /// With more than one, each of the kids has its own.
@@ -28,20 +38,22 @@ pub struct Branch {
 }
 
 impl Branch {
-    pub fn add(&mut self, parts: &[&str], size: u64, real: Real) {
-        self.put(parts, size, real, 0, false);
+    pub fn add(&mut self, parts: &[&str], file: File, real: Real) {
+        self.put(parts, file, real, 0, false);
     }
 
     /// `known` is if the path of this one is the one of the file that is being added.
-    fn put(&mut self, parts: &[&str], size: u64, real: Real, depth: usize, known: bool) {
-        self.size += size;
+    fn put(&mut self, parts: &[&str], file: File, real: Real, depth: usize, known: bool) {
+        self.size += file.size;
         self.files += 1;
+        self.modified = self.modified.max(file.modified);
         let [first, rest @ ..] = parts else {
             return;
         };
-        if rest.is_empty() && size < SMALL {
-            self.small += size;
+        if rest.is_empty() && file.size < SMALL {
+            self.small += file.size;
             self.small_files += 1;
+            self.small_modified = self.small_modified.max(file.modified);
             return;
         }
         let kid = self.kids.entry_ref(*first).or_default();
@@ -51,7 +63,7 @@ impl Branch {
             Some(_) => up_to(real.path, first),
         };
         let known = !here.is_empty() && kid.stand(here, known);
-        kid.put(rest, size, real, depth + 1, known);
+        kid.put(rest, file, real, depth + 1, known);
     }
 
     /// Says that this one is `here`. False if it is in other places too.
@@ -115,8 +127,10 @@ impl Branch {
         }
         self.size += other.size;
         self.files += other.files;
+        self.modified = self.modified.max(other.modified);
         self.small += other.small;
         self.small_files += other.small_files;
+        self.small_modified = self.small_modified.max(other.small_modified);
         for (name, kid) in other.kids {
             self.insert(name, kid);
         }

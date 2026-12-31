@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
-    branch::{Branch, Real, up_to},
+    branch::{Branch, File, Real, up_to},
     colors::Colors,
     tree::{Kind, Notice, Phone, Source, Tree},
 };
@@ -28,6 +28,17 @@ pub struct AppSize {
     pub data_path: String,
 }
 
+/// A file that iOS shows over the cable.
+#[derive(Default)]
+pub struct Media {
+    /// It starts inside of the folder `Media`.
+    pub path: String,
+    /// The space on the disk.
+    pub size: u64,
+    pub exact: u64,
+    pub modified: u32,
+}
+
 #[derive(Default)]
 pub struct Details {
     pub name: String,
@@ -41,7 +52,7 @@ pub struct Details {
 
 struct Copy {
     path: String,
-    size: u64,
+    file: File,
     exact: u64,
 }
 
@@ -81,7 +92,7 @@ struct Spot<'a> {
 }
 
 impl Sorter {
-    fn put(&mut self, path: &str, size: u64) {
+    fn put(&mut self, path: &str, file: File) {
         let Spot {
             place,
             parts,
@@ -97,7 +108,7 @@ impl Sorter {
                 self.folders.get_mut(uuid).expect("it was just added")
             }
         };
-        branch.add(&parts, size, Real { path, ours, at });
+        branch.add(&parts, file, Real { path, ours, at });
     }
 
     fn group(&mut self, kind: Kind) -> &mut Branch {
@@ -112,7 +123,8 @@ impl Sorter {
     }
 
     /// `size` is the space on the disk, and `exact` the length of the file.
-    pub fn file(&mut self, path: &str, size: u64, exact: u64) {
+    pub fn file(&mut self, path: &str, size: u64, exact: u64, modified: u32) {
+        let file = File { size, modified };
         if size == 0 {
             return;
         }
@@ -121,7 +133,7 @@ impl Sorter {
         if path.starts_with(COPIES) {
             self.copies.push(Copy {
                 path: path.into(),
-                size,
+                file,
                 exact,
             });
             return;
@@ -130,12 +142,12 @@ impl Sorter {
         if path.starts_with(CAMERA) {
             *self.originals.entry(exact).or_default() += 1;
         }
-        self.put(path, size);
+        self.put(path, file);
     }
 
     /// A file that iOS shows over the cable, where the paths start inside of `Media`.
-    pub fn media(&mut self, path: &str, size: u64, exact: u64) {
-        self.file(&format!("{MEDIA}{path}"), size, exact);
+    pub fn media(&mut self, f: &Media) {
+        self.file(&format!("{MEDIA}{}", f.path), f.size, f.exact, f.modified);
     }
 
     pub fn app(&mut self, a: &AppSize) {
@@ -150,14 +162,16 @@ impl Sorter {
                     ours: 1,
                     at,
                 };
-                self.apps.add(&[name, part], size, real);
+                self.apps
+                    .add(&[name, part], File { size, modified: 0 }, real);
             }
         }
     }
 
     pub fn ios(&mut self, size: u64) {
         if size > 0 {
-            self.ios.add(&[], size, Real::default());
+            self.ios
+                .add(&[], File { size, modified: 0 }, Real::default());
         }
     }
 
@@ -344,6 +358,7 @@ impl Sorter {
             });
             self.apps.size += branch.size;
             self.apps.files += branch.files;
+            self.apps.modified = self.apps.modified.max(branch.modified);
             self.apps.insert(name, branch);
         }
     }
@@ -368,10 +383,13 @@ impl Sorter {
         for (name, kid) in found {
             live.size += kid.size;
             live.files += kid.files;
+            live.modified = live.modified.max(kid.modified);
             live.kids.insert(name, kid);
         }
         videos.size -= live.size;
         videos.files -= live.files;
+        let left = videos.kids.values().map(|k| k.modified);
+        videos.modified = left.max().unwrap_or(0).max(videos.small_modified);
         if live.size > 0 {
             self.photos.kids.insert(LIVE.into(), live);
         }
@@ -383,9 +401,9 @@ impl Sorter {
             match self.originals.get_mut(&copy.exact) {
                 Some(n) if *n > 0 => {
                     *n -= 1;
-                    self.copied += copy.size;
+                    self.copied += copy.file.size;
                 }
-                _ => self.put(&copy.path, copy.size),
+                _ => self.put(&copy.path, copy.file),
             }
         }
         self.name_cloud();
@@ -418,7 +436,14 @@ impl Sorter {
         let missing = used.saturating_sub(seen);
         if missing > (used / 200).max(50_000_000) {
             let mut branch = Branch::default();
-            branch.add(&[], missing, Real::default());
+            branch.add(
+                &[],
+                File {
+                    size: missing,
+                    modified: 0,
+                },
+                Real::default(),
+            );
             groups.push((rest, Kind::Rest, branch));
         }
         let about_text = [
@@ -445,18 +470,13 @@ impl Sorter {
 }
 
 /// The scan over the cable.
-pub fn from_cable(
-    about: Details,
-    files: &[(String, u64, u64)],
-    apps: &[AppSize],
-    colors: Colors,
-) -> Phone {
+pub fn from_cable(about: Details, files: &[Media], apps: &[AppSize], colors: Colors) -> Phone {
     let mut s = Sorter {
         colors,
         ..Default::default()
     };
-    for (path, size, exact) in files {
-        s.media(path, *size, *exact);
+    for f in files {
+        s.media(f);
     }
     for a in apps {
         s.app(a);
@@ -588,6 +608,15 @@ mod tests {
 
     const G: u64 = 1_000_000_000;
 
+    fn media(path: &str, size: u64, exact: u64) -> Media {
+        Media {
+            path: path.into(),
+            size,
+            exact,
+            modified: 0,
+        }
+    }
+
     fn app(id: &str, name: &str, app: u64, data: u64) -> AppSize {
         AppSize {
             id: id.into(),
@@ -607,8 +636,8 @@ mod tests {
             ..Default::default()
         };
         let files = [
-            ("/DCIM/100APPLE/A.MOV".into(), G, G),
-            ("/Books/b.pdf".into(), G / 10, G / 10),
+            media("/DCIM/100APPLE/A.MOV", G, G),
+            media("/Books/b.pdf", G / 10, G / 10),
         ];
         let apps = [app("x.y", "Game", G, G / 2), app("z", "Nothing", 0, 0)];
         let r = from_cable(about, &files, &apps, Colors::new());
@@ -629,11 +658,11 @@ mod tests {
         };
         let copy = |n: &str| format!("/PhotoData/CPL/storage/filecache/{n}");
         let files = [
-            ("/DCIM/100APPLE/A.MOV".into(), 8 * G, 7_999_999_999),
-            ("/DCIM/100APPLE/B.HEIC".into(), G, 999),
-            (copy("x/1.mov"), 8 * G, 7_999_999_999),
-            (copy("x/2.mov"), 8 * G, 7_999_999_999),
-            (copy("y/3.heic"), G, 998),
+            media("/DCIM/100APPLE/A.MOV", 8 * G, 7_999_999_999),
+            media("/DCIM/100APPLE/B.HEIC", G, 999),
+            media(&copy("x/1.mov"), 8 * G, 7_999_999_999),
+            media(&copy("x/2.mov"), 8 * G, 7_999_999_999),
+            media(&copy("y/3.heic"), G, 998),
         ];
         let r = from_cable(about, &files, &[], Colors::new());
         // One copy per original is left out, and only with the exact size.
@@ -649,7 +678,7 @@ mod tests {
         let mut s = Sorter::default();
         let uuid = "BBBBBBBB-1111-2222-3333-444444444444";
         let program = format!("/private/var/containers/Bundle/Application/{uuid}/Notability.app/x");
-        s.file(&program, G, G);
+        s.file(&program, G, G, 0);
         let drive = "/private/var/mobile/Library/Mobile Documents";
         for (path, size) in [
             ("com~apple~CloudDocs/Work/plan.pdf", 2 * G),
@@ -657,9 +686,9 @@ mod tests {
             ("iCloud~com~gingerlabs~Notability/a.note", G),
             ("57T9237FN3~net~example~Unknown/copy.db", G),
         ] {
-            s.file(&format!("{drive}/{path}"), size, 9);
+            s.file(&format!("{drive}/{path}"), size, 9, 0);
         }
-        s.file("/private/var/mobile/Library/Health/db", G, G);
+        s.file("/private/var/mobile/Library/Health/db", G, G, 0);
         let r = s.finish(Details::default(), 0, "No detail", Source::Report);
         let size = |path: &[&str]| find(&r.tree, path).map(|n| n.size);
         assert_eq!(size(&["iCloud Drive"]), Some(4 * G));
@@ -675,7 +704,7 @@ mod tests {
         use crate::colors::Tint;
         let green = [37, 211, 102];
         let apps = [app("x", "Green", G, 2 * G), app("y", "Other", G, 0)];
-        let files = [("/DCIM/100APPLE/A.MOV".into(), G, G)];
+        let files = [media("/DCIM/100APPLE/A.MOV", G, G)];
         let colors = Colors::from([("Green".into(), green)]);
         let about = Details {
             total: 9 * G,
@@ -730,7 +759,7 @@ mod tests {
             known: (1..5).map(|n| (uuid(n), "Chat".to_owned())).collect(),
             ..Default::default()
         };
-        paths.iter().for_each(|p| s.file(p, G, G));
+        paths.iter().for_each(|p| s.file(p, G, G, 0));
         let t = s.finish(Details::default(), 0, "", Source::Report).tree;
 
         let id = |names: &[&str]| {

@@ -97,6 +97,8 @@ impl Reader {
         let mut from = BufReader::with_capacity(1 << 18, from);
         let (mut total, mut used, mut free) = (0, 0, 0);
         let (mut exact_column, mut inode_column) = (None, None);
+        let (mut modified_column, mut created_column) = (None, None);
+        let now = chrono::Utc::now().timestamp() as u64;
         let mut columns = None;
         let mut inodes = hashbrown::HashSet::new();
         let mut line = vec![];
@@ -124,6 +126,8 @@ impl Reader {
                         if named(b"Path").is_some() {
                             exact_column = named(b"File-Size");
                             inode_column = named(b"Inode-ID");
+                            modified_column = named(b"mtime");
+                            created_column = named(b"btime");
                             continue;
                         }
                         // The path is column 9 in iOS 18 and 13 in iOS 27.
@@ -137,6 +141,7 @@ impl Reader {
                 continue;
             };
             let (mut size, mut exact, mut inode, mut path) = (None, None, None, None);
+            let (mut modified, mut created) = (0, 0);
             for (i, cell) in line.split(|&b| b == b'\t').enumerate() {
                 if i == path_column {
                     path = Some(cell);
@@ -147,6 +152,10 @@ impl Reader {
                     exact = number(cell);
                 } else if Some(i) == inode_column {
                     inode = number(cell);
+                } else if Some(i) == modified_column {
+                    modified = number(cell).unwrap_or(0);
+                } else if Some(i) == created_column {
+                    created = number(cell).unwrap_or(0);
                 }
             }
             let (Some(size), Some(path)) = (size, path) else {
@@ -161,7 +170,9 @@ impl Reader {
                 continue;
             }
             let path = String::from_utf8_lossy(path);
-            self.sorter.file(&path, size, exact.unwrap_or(size));
+            let modified = when(modified, created, now);
+            self.sorter
+                .file(&path, size, exact.unwrap_or(size), modified);
         }
         let t = &mut self.totals;
         t.used += used;
@@ -199,6 +210,12 @@ impl Reader {
         }
         Ok(self.sorter.finish(about, used, "No detail", Source::Report))
     }
+}
+
+/// When a file was modified. For some caches iOS writes when they expire, which is in the future.
+pub fn when(modified: u64, created: u64, now: u64) -> u32 {
+    let real = if modified > now { created } else { modified };
+    u32::try_from(real).unwrap_or(0)
 }
 
 /// Opens a report from the disk: a file, or the folder that comes out of unpacking it.
@@ -364,6 +381,38 @@ mod tests {
         r.read("a.fslisting", &mut &listing(9)[..]).unwrap();
         let r = r.finish(Details::default()).unwrap();
         assert_eq!(size(&r, &["Apps", "WhatsApp Msg"]), 701 * MB + 100);
+    }
+
+    #[test]
+    fn a_date_in_the_future_gives_way_to_the_one_of_creation() {
+        const DAY: u64 = 86_400;
+        let now = 1_798_700_000;
+        assert_eq!(when(now - DAY, now - 9 * DAY, now), (now - DAY) as u32);
+        assert_eq!(when(now + 7 * DAY, now, now), now as u32);
+        assert_eq!(when(0, 0, now), 0);
+
+        let later = chrono::Utc::now().timestamp() as u64 + 6 * DAY;
+        let rows = [
+            ("Library/a.db", 1_700_000_000, 1_600_000_000),
+            ("Library/cache/b.db", later, 1_750_000_000),
+            ("Documents/c.db", 1_650_000_000, 1_650_000_000),
+            ("Documents/small", 1_660_000_000, 1_660_000_000),
+        ];
+        let mut t = "Size-On-Disk\tFile-Size\tatime\tmtime\tbtime\tInode-ID\tPath\n".to_owned();
+        for (i, (path, modified, created)) in rows.into_iter().enumerate() {
+            let size = if path.ends_with("small") { 9 } else { G };
+            t += &format!(
+                "{size}\t{size}\t1\t{modified}\t{created}\t{i}\t/private/var/mobile/{path}\n"
+            );
+        }
+        let r = read("a.fslisting", t.as_bytes()).unwrap();
+        let date = |path: &[&str]| find(&r.tree, path).unwrap().modified;
+        let all = "System Data";
+        assert_eq!(date(&[all, "mobile", "Library", "a.db"]), 1_700_000_000);
+        assert_eq!(date(&[all, "mobile", "Library", "cache"]), 1_750_000_000);
+        assert_eq!(date(&[all, "mobile", "Library"]), 1_750_000_000);
+        assert_eq!(date(&[all, "mobile", "Documents"]), 1_660_000_000);
+        assert_eq!(date(&[]), 1_750_000_000);
     }
 
     #[test]

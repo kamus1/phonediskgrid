@@ -1,0 +1,6 @@
+- [x] Each file and folder keeps when it was last modified, over the cable and from the report
+- [x] A button changes between the grid and a list with folders that open in place, without losing the place
+- [x] The list has columns for size, share, files and date, and sorts by any of them
+- [x] With a real iPhone: the dates are the ones of the iPhone, and opening the report takes about the same
+  - 8,493 files are in both the cable and the report: the dates are the same, except in 21 that changed after the report and in the apps, that have none over the cable. It opens in 2.3 s; before, 2.1 s
+- [x] By hand: the list is comfortable to use
