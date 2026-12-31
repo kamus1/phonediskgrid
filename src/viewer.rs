@@ -2,8 +2,8 @@
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Painter, PointerButton,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
-    epaint::RectShape, pos2, text::LayoutJob, vec2,
+    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, epaint::RectShape,
+    pos2, text::LayoutJob, vec2,
 };
 
 use std::{ops::Range, rc::Rc};
@@ -12,8 +12,9 @@ use crate::{
     advice::how_to_delete,
     list::List,
     map::{Layout, Look, Motion, Tile},
+    menu::{self, Choice, Mark, Menu, Offer, Outside, Question},
+    phone::Doomed,
     pictures::{Album, Picture, Wanted},
-    sort::is_video,
     theme::{Palette, strong, text},
     tree::{
         Id, Kind, Notice, Phone, ROOT, Source, Tree, date_text, percent_text, short, size_text,
@@ -40,6 +41,12 @@ enum Mode {
 enum View {
     Contents,
     Biggest,
+}
+
+/// What the window has to do.
+pub enum Want {
+    Report,
+    Delete(Doomed),
 }
 
 pub struct Viewer {
@@ -71,12 +78,14 @@ pub struct Viewer {
     rows_for: Option<(Id, View)>,
     layout: Option<Layout>,
     motion: Option<(f64, Motion)>,
+    menu: Option<Menu>,
+    question: Option<Question>,
 }
 
 impl Viewer {
-    /// It opens the way it was being used `before`.
+    /// It opens the way it was being used `before`, and in the same place if it is the same iPhone.
     pub fn new(phone: Phone, album: Rc<Album>, before: Option<&Self>) -> Self {
-        Self {
+        let mut me = Self {
             phone,
             album,
             big: false,
@@ -95,6 +104,96 @@ impl Viewer {
             rows_for: None,
             layout: None,
             motion: None,
+            menu: None,
+            question: None,
+        };
+        if let Some(before) = before.filter(|b| b.phone.name == me.phone.name) {
+            let (old, new) = (&before.phone.tree, &me.phone.tree);
+            me.here = old.closest_in(before.here, new);
+            if new[me.here].children.is_empty() {
+                me.here = new[me.here].parent;
+            }
+            me.chosen = before.chosen.and_then(|id| old.same_in(id, new));
+            me.view = before.view;
+            me.folders.follow(&before.folders, old, new);
+            me.reveal = 4;
+        }
+        me
+    }
+
+    /// Takes away what is not on the iPhone any more. False if it was not from here.
+    pub fn forget(&mut self, gone: &Doomed) -> bool {
+        // What it leaves behind keeps its number, only without a way to get there.
+        if !self.phone.forget(gone) {
+            return false;
+        }
+        let tree = &self.phone.tree;
+        self.here = tree.closest_in(self.here, tree);
+        self.chosen = self.chosen.and_then(|id| tree.same_in(id, tree));
+        self.folders.refresh();
+        (self.over_map, self.over_list) = (None, None);
+        // The list keeps its place: in it there is only one less.
+        self.rows.retain(|&id| tree.same_in(id, tree).is_some());
+        if !self.rows_for.is_some_and(|(at, _)| at == self.here) {
+            self.rows_for = None;
+        }
+        (self.layout, self.motion) = (None, None);
+        (self.menu, self.question) = (None, None);
+        true
+    }
+
+    /// A click with the right button: chooses it, and opens its menu.
+    fn options(&mut self, ui: &Ui, id: Id) {
+        let Some(at) = ui.ctx().pointer_interact_pos().filter(|_| id != ROOT) else {
+            return;
+        };
+        let itself = self.mode == Mode::Grid && id == self.here;
+        self.chosen = (!itself).then_some(id);
+        self.copied = None;
+        self.reveal = 4;
+        self.menu = Some(Menu::new(id, at));
+        ui.ctx().request_repaint();
+    }
+
+    fn menu(&mut self, ui: &Ui, outside: &Outside, p: &Palette) {
+        let Some(mut menu) = self.menu.take() else {
+            return;
+        };
+        let (id, tree) = (menu.id, &self.phone.tree);
+        let doomed = menu::deletable(&self.phone, id, outside);
+        let itself = self.mode == Mode::Grid && id == self.here;
+        let offer = Offer {
+            open: !tree[id].children.is_empty() && !itself,
+            copy: !tree.places(id).is_empty(),
+            other: match self.mode {
+                Mode::Grid => ("See it in the list", Mark::List),
+                Mode::List => ("See it in the grid", Mark::Grid),
+            },
+            delete: match &doomed {
+                Ok((id, doomed)) => Ok((*id, &doomed.name)),
+                Err(why) => Err(why),
+            },
+        };
+        let (choice, open) = menu.show(ui, &self.phone, &offer, p);
+        match choice {
+            Some(Choice::Open) => self.enter(id),
+            Some(Choice::Copy) => {
+                ui.ctx().copy_text(tree.places(id).join("\n"));
+                self.copied = Some(ui.input(|i| i.time));
+            }
+            Some(Choice::Switch) => self.change(match self.mode {
+                Mode::Grid => Mode::List,
+                Mode::List => Mode::Grid,
+            }),
+            Some(Choice::Delete) => {
+                let now = ui.input(|i| i.time);
+                self.question = doomed.ok().map(|(id, _)| Question::new(id, now));
+            }
+            None if open => self.menu = Some(menu),
+            None => {}
+        }
+        if self.menu.is_none() {
+            ui.ctx().request_repaint();
         }
     }
 
@@ -135,6 +234,10 @@ impl Viewer {
 
     /// A click on something: goes into a folder, and chooses a file or leaves it.
     fn pick(&mut self, id: Id) {
+        // This click only closes the menu.
+        if self.menu.is_some() {
+            return;
+        }
         if self.phone.tree[id].children.is_empty() {
             self.chosen = (self.chosen != Some(id)).then_some(id);
             self.copied = None;
@@ -319,7 +422,7 @@ impl Viewer {
             .rows
             .first()
             .map_or(1, |&id| self.phone.tree[id].size.max(1));
-        let (mut clicked, mut over, mut asked) = (None, None, false);
+        let (mut clicked, mut over, mut menu, mut asked) = (None, None, None, false);
         let mut area = ScrollArea::vertical().id_salt("list").auto_shrink(false);
         if fresh {
             area = area.vertical_scroll_offset(0.0);
@@ -337,6 +440,9 @@ impl Viewer {
             }
             if r.clicked() {
                 clicked = Some(id);
+            }
+            if r.secondary_clicked() {
+                menu = Some(id);
             }
         };
         let seen = |state: &egui::scroll_area::State, inside: Rect| {
@@ -363,6 +469,9 @@ impl Viewer {
         }
         if let Some(id) = clicked {
             self.pick(id);
+        }
+        if let Some(id) = menu {
+            self.options(ui, id);
         }
         asked
     }
@@ -557,6 +666,7 @@ impl Viewer {
         }
 
         let mut pick = None;
+        let menu = over.filter(|_| response.secondary_clicked()).map(|t| t.id);
         if let Some(tile) = over {
             // On the title of a folder it goes straight there; anywhere else, one level down.
             let title = tile.look == Look::Group;
@@ -577,12 +687,15 @@ impl Viewer {
         if let Some(id) = pick {
             self.pick(id);
         }
+        if let Some(id) = menu {
+            self.options(ui, id);
+        }
     }
 
     /// The card, as tall as what it has inside but not more than `most`.
     fn framed(&mut self, ui: &mut Ui, most: f32, p: &Palette) {
         let frame = Frame::new().fill(p.panel).corner_radius(10);
-        frame
+        let all = frame
             .inner_margin(Margin::symmetric(14, 12))
             .show(ui, |ui| {
                 let shown = ScrollArea::vertical()
@@ -597,6 +710,9 @@ impl Viewer {
                     ui.ctx().request_repaint();
                 }
             });
+        if all.response.container_secondary_clicked() {
+            self.options(ui, self.chosen.unwrap_or(self.here));
+        }
     }
 
     /// Where the chosen thing is, and how to delete it.
@@ -632,7 +748,7 @@ impl Viewer {
                 _ => PICTURE,
             };
             let room = vec2(ui.available_width(), tall);
-            let r = picture_of(ui, &picture, &n.name, room, p);
+            let r = widgets::picture_of(ui, &picture, &n.name, room, p);
             if matches!(picture, Picture::Ready(_))
                 && r.on_hover_cursor(CursorIcon::ZoomIn).clicked()
             {
@@ -690,10 +806,12 @@ impl Viewer {
 }
 
 impl Viewer {
-    /// Draws everything. True if the full report was asked for. `reports` is if the iPhone has one.
-    pub fn show(&mut self, ui: &mut Ui, reports: bool, p: &Palette) -> bool {
+    /// Draws everything. Returns what the window has to do.
+    pub fn show(&mut self, ui: &mut Ui, outside: &Outside, p: &Palette) -> Option<Want> {
+        let reports = outside.reports;
         let back = !egui::Popup::is_any_open(ui.ctx())
             && !self.big
+            && self.question.is_none()
             && ui.input(|i| {
                 i.key_pressed(Key::Escape)
                     || i.key_pressed(Key::Backspace)
@@ -740,7 +858,7 @@ impl Viewer {
                 Mode::List => {
                     let area = ScrollArea::vertical().id_salt("notes").auto_shrink(false);
                     area.show(ui, |ui| {
-                        let words = "Click a row to see where it is and how to delete it.";
+                        let words = "Click a row to see where it is and how to delete it. The right button has more options.";
                         ui.label(RichText::new(words).font(text(13.0)).color(p.muted));
                         self.notes(ui, reports, p)
                     })
@@ -761,7 +879,11 @@ impl Viewer {
                         let area = ui.available_rect_before_wrap().with_min_x(left);
                         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
                         let (phone, chosen) = (&self.phone, &mut self.chosen);
-                        self.over_list = self.folders.show(&mut inside, phone, chosen, p);
+                        let (over, menu) = self.folders.show(&mut inside, phone, chosen, p);
+                        self.over_list = over;
+                        if let Some(id) = menu {
+                            self.options(ui, id);
+                        }
                         if self.chosen != before {
                             self.copied = None;
                             // The card was drawn before the list.
@@ -771,7 +893,17 @@ impl Viewer {
                 }
             });
         self.bigger(ui, p);
-        list.inner
+        self.menu(ui, outside, p);
+        let mut want = list.inner.then_some(Want::Report);
+        if let Some(question) = &mut self.question {
+            let (sure, open) = question.show(ui, &self.phone, &self.album, outside, p);
+            want = sure.map(Want::Delete).or(want);
+            if !open {
+                self.question = None;
+                ui.ctx().request_repaint();
+            }
+        }
+        want
     }
 
     /// The picture of the chosen one, over the whole window.
@@ -798,7 +930,7 @@ impl Viewer {
                 let room = ui.ctx().content_rect().size() - vec2(80.0, 100.0);
                 let scale = (room / size).min_elem().clamp(0.1, 2.0);
                 let name = &self.phone.tree[id].name;
-                let r = picture_of(ui, &picture, name, size * scale, p);
+                let r = widgets::picture_of(ui, &picture, name, size * scale, p);
                 r.on_hover_cursor(CursorIcon::ZoomOut).clicked()
             });
         if shown.inner || shown.should_close() {
@@ -911,7 +1043,7 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     if let Some(wanted) = Wanted::new(tree, id)
         && let picture @ (Picture::Ready(_) | Picture::Waiting) = album.get(&wanted)
     {
-        picture_of(ui, &picture, &n.name, vec2(240.0, 200.0), p);
+        widgets::picture_of(ui, &picture, &n.name, vec2(240.0, 200.0), p);
         ui.add_space(4.0);
     }
     ui.label(RichText::new(&n.name).font(strong(14.0)));
@@ -930,42 +1062,4 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     if n.files > 1 {
         ui.label(muted(phone.files_text(n.files)));
     }
-}
-
-/// A picture inside of `room`, or what there is to say while there is none.
-fn picture_of(ui: &mut Ui, picture: &Picture, name: &str, room: Vec2, p: &Palette) -> Response {
-    let (rect, r) = ui.allocate_exact_size(room, Sense::click());
-    let texture = match picture {
-        Picture::Ready(texture) => texture,
-        Picture::Waiting => {
-            ui.painter().rect_filled(rect, 8, p.line);
-            return r;
-        }
-        Picture::Nothing(why) => {
-            ui.painter().rect_filled(rect, 8, p.line);
-            describe(&r, Role::Label, why);
-            let middle = Align2::CENTER_CENTER;
-            ui.painter()
-                .text(rect.center(), middle, why, text(12.5), p.muted);
-            return r;
-        }
-    };
-    describe(&r, Role::Image, &format!("Picture of {name}"));
-    let size = texture.resolution_vec2();
-    let size = size * (room / size).min_elem();
-    let at = Rect::from_center_size(rect.center(), size);
-    egui::Image::new(texture).corner_radius(8).paint_at(ui, at);
-    if is_video(name) {
-        let c = at.center();
-        ui.painter()
-            .circle_filled(c, 18.0, Color32::from_black_alpha(140));
-        let points = [vec2(-5.0, -8.0), vec2(9.0, 0.0), vec2(-5.0, 8.0)];
-        let points = points.map(|v| c + v).to_vec();
-        ui.painter().add(egui::Shape::convex_polygon(
-            points,
-            Color32::WHITE,
-            Stroke::NONE,
-        ));
-    }
-    r
 }

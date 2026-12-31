@@ -185,14 +185,26 @@ impl List {
         .collect()
     }
 
-    /// Draws the list. Returns the row under the pointer.
+    /// Opens the same folders that were open in `before`, that was about other data.
+    pub fn follow(&mut self, before: &Self, old: &Tree, new: &Tree) {
+        let open = before.open.iter();
+        self.open = open.filter_map(|&id| old.same_in(id, new)).collect();
+        self.stale = true;
+    }
+
+    /// After something was taken away.
+    pub fn refresh(&mut self) {
+        self.stale = true;
+    }
+
+    /// Draws the list. Returns the row under the pointer, and the one whose menu was asked for.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         phone: &Phone,
         chosen: &mut Option<Id>,
         p: &Palette,
-    ) -> Option<Id> {
+    ) -> (Option<Id>, Option<Id>) {
         let tree = &phone.tree;
         if self.stale {
             self.fill(tree);
@@ -216,7 +228,7 @@ impl List {
         {
             area = area.vertical_scroll_offset(offset);
         }
-        let (mut over, mut turn, mut pick) = (None, None, None);
+        let (mut over, mut turn, mut pick, mut menu) = (None, None, None, None);
         let shown = area.show_rows(ui, ROW, self.rows.len(), |ui, range| {
             for &(id, depth) in &self.rows[range] {
                 let folder = !tree[id].children.is_empty();
@@ -226,6 +238,9 @@ impl List {
                     rect.min + vec2(4.0 + depth as f32 * STEP, 0.0),
                     vec2(ARROW, ROW),
                 );
+                if r.container_secondary_clicked() {
+                    menu = Some(id);
+                }
                 if r.contains_pointer() {
                     over = Some(id);
                     ui.painter().rect_filled(rect, 6, p.panel);
@@ -266,7 +281,7 @@ impl List {
             self.turn(id);
             ui.ctx().request_repaint();
         }
-        over
+        (over, menu)
     }
 
     fn titles(&mut self, ui: &mut Ui, wide: f32, columns: &[Column], source: Source, p: &Palette) {

@@ -4,9 +4,11 @@
 mod advice;
 mod app;
 mod branch;
+mod camera;
 mod colors;
 mod list;
 mod map;
+mod menu;
 mod models;
 mod phone;
 mod pictures;

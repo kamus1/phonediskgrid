@@ -465,6 +465,7 @@ impl Sorter {
             source,
             notices,
             tree: Tree::new(groups, &self.colors),
+            installed: None,
         }
     }
 }

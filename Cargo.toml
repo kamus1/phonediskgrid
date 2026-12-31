@@ -34,3 +34,6 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nusb = "0.2"

@@ -27,7 +27,6 @@ under another name, and copy it with one click.
 
 ### Requirement: How to delete it
 The card SHALL say where on the iPhone the chosen thing can be deleted, step by step, and what else goes away with it.
-The program does not delete anything.
 
 #### Scenario: Photo or video
 - **WHEN** a photo or a video is chosen

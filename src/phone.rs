@@ -1,4 +1,4 @@
-//! Talks to the iPhone over the cable. It only reads: nothing is deleted or changed.
+//! Talks to the iPhone over the cable. It only reads, except to delete the app or the photo that the window asks for.
 //! It lives in its own thread; the window sees its `Status` and sends it an `Order`.
 
 use std::{
@@ -23,17 +23,19 @@ use idevice::{
     usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice},
 };
 use tokio::{
+    io::AsyncReadExt,
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::JoinSet,
     time::{sleep, timeout},
 };
 
 use crate::{
+    camera,
     colors::{Colors, main_color},
     models,
-    pictures::{self, Desk},
+    pictures::{self, Desk, Wanted, still},
     report::{Reader, when},
-    sort::{AppSize, Details, Media, from_cable, is_uuid, shown_name},
+    sort::{AppSize, Details, Media, from_cable, is_uuid, is_video, shown_name},
     tree::Phone,
 };
 
@@ -42,6 +44,12 @@ const LOOK_EVERY: Duration = Duration::from_millis(1200);
 const CONNECTIONS: usize = 8;
 const CHUNK: usize = 1 << 20;
 const ICON_CONNECTIONS: usize = 4;
+/// The dates of the files come in them.
+const NANOS: i64 = 1_000_000_000;
+/// The first part of a photo, that says when it was taken. In a real iPhone, it was always in the first 30 KB.
+const HEAD: u64 = 64 * 1024;
+/// A big app takes a while to go away.
+const DELETE_WAIT: Duration = Duration::from_secs(120);
 /// The colours are nice to have: once all the rest is ready, they do not make anybody wait longer.
 const ICONS_WAIT: Duration = Duration::from_millis(1500);
 
@@ -88,6 +96,7 @@ pub enum Job {
     Looking,
     Copying { done: u64, total: u64 },
     Reading { done: u64, total: u64 },
+    Deleting(String),
 }
 
 /// A report that is still on the iPhone.
@@ -105,12 +114,34 @@ pub struct Status {
     pub error: Option<String>,
     /// None until they have been looked for.
     pub reports: Option<Vec<Found>>,
+    /// The iPhone that is plugged in, while the cable is ready.
+    pub udid: String,
+    /// What is not on the iPhone any more, until the window knows.
+    pub deleted: Option<Doomed>,
 }
 
 pub enum Order {
     Scan,
     Look,
     Open(Found),
+    /// Only after the person has confirmed it.
+    Delete(Doomed),
+}
+
+/// What to delete.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Doomed {
+    /// The iPhone that it was seen on.
+    pub udid: String,
+    pub name: String,
+    pub what: What,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum What {
+    /// With its identifier.
+    App(String),
+    Photo(Wanted),
 }
 
 /// The side of the window.
@@ -180,6 +211,11 @@ impl Link {
             redraw: Arc::new(redraw),
             desk: self.desk.clone(),
         };
+        // From now on, and not when the thread starts, so that nobody finds it idle in between.
+        let mut status = self.status();
+        status.error = None;
+        status.job = Some(Job::Reading { done: 0, total: 0 });
+        drop(status);
         std::thread::spawn(move || {
             let total =
                 std::fs::metadata(&path).map_or(0, |m| if m.is_file() { m.len() } else { 0 });
@@ -355,6 +391,7 @@ impl Hands {
         orders: &mut UnboundedReceiver<Order>,
     ) {
         while orders.try_recv().is_ok() {}
+        lock(&self.status).udid.clone_from(&provider.udid);
         self.cable(Cable::Ready);
         // On its own, so that a scan does not make it wait. It ends when the iPhone is unplugged.
         let mut pictures = JoinSet::new();
@@ -363,6 +400,7 @@ impl Hands {
             self.desk.clone(),
             self.redraw.clone(),
         ));
+        let known = Arc::default();
         let gone = self.until_unplugged(d);
         tokio::pin!(gone);
         loop {
@@ -372,9 +410,18 @@ impl Hands {
             };
             let Some(order) = order else { break };
             let look = matches!(order, Order::Look);
+            let doomed = match &order {
+                Order::Delete(this) => Some(this.name.clone()),
+                _ => None,
+            };
             let result = tokio::select! {
                 () = &mut gone => {
-                    if !look {
+                    if let Some(name) = &doomed {
+                        self.done(Err(format!(
+                            "The iPhone was unplugged before saying if {name} was deleted. \
+                             Plug it in and scan again to know."
+                        )));
+                    } else if !look {
                         self.done(Err("The iPhone was unplugged. Check the cable and try again.".into()));
                     }
                     break;
@@ -384,6 +431,10 @@ impl Hands {
                         Order::Scan => self.scan(provider).await.map(Some),
                         Order::Open(found) => self.open(provider, &found).await.map(Some),
                         Order::Look => self.look(provider).await.map(|()| None),
+                        Order::Delete(this) => self
+                            .delete(provider, &this, &known)
+                            .await
+                            .map(|answer| answer.err().map(Err)),
                     }
                 } => result,
             };
@@ -392,6 +443,11 @@ impl Hands {
                 // Nobody asked to look for reports: if it fails, there is nothing to tell.
                 Err(_) if look => self.change(|s| s.job = None),
                 Ok(Some(phone)) => self.done(phone),
+                Err(e) if doomed.is_some() => self.done(Err(format!(
+                    "The iPhone did not say if {} was deleted. Scan again to know. ({})",
+                    doomed.unwrap_or_default(),
+                    explain(&e)
+                ))),
                 Err(e) => self.done(Err(format!(
                     "Could not read the iPhone. Check the cable, unlock it and try again. ({})",
                     explain(&e)
@@ -402,6 +458,30 @@ impl Hands {
             s.job = None;
             s.reports = None;
         });
+    }
+
+    /// The reason, if the app is still there.
+    async fn delete(
+        &self,
+        provider: &UsbmuxdProvider,
+        this: &Doomed,
+        known: &Arc<Mutex<camera::Known>>,
+    ) -> Result<Result<(), String>, IdeviceError> {
+        let name = &this.name;
+        self.job(Job::Deleting(name.clone()));
+        if provider.udid != this.udid {
+            return Ok(Err(format!(
+                "{name} was not deleted: this is not the iPhone that was read."
+            )));
+        }
+        let answer = match &this.what {
+            What::App(id) => delete_app(provider, name, id).await?,
+            What::Photo(photo) => delete_photo(provider, name, photo, known).await?,
+        };
+        if answer.is_ok() {
+            self.change(|s| s.deleted = Some(this.clone()));
+        }
+        Ok(answer)
     }
 
     async fn scan(
@@ -416,6 +496,7 @@ impl Hands {
             self.media(provider)
         )?;
         let (about, apps, files) = all;
+        let installed = Installed::new(&provider.udid, &apps);
         let apps: Vec<_> = apps
             .iter()
             .map(|a| AppSize {
@@ -428,7 +509,9 @@ impl Hands {
             })
             .collect();
         let colors = icons.colors().await;
-        Ok(Ok(from_cable(about, &files, &apps, colors)))
+        let mut phone = from_cable(about, &files, &apps, colors);
+        phone.installed = Some(installed);
+        Ok(Ok(phone))
     }
 
     /// Every file that iOS shows over the cable.
@@ -540,6 +623,7 @@ impl Hands {
         let hands = self.clone();
         let total = found.size;
         let colors = icons.colors().await;
+        let installed = Installed::new(&provider.udid, &apps);
         let read = tokio::task::spawn_blocking(move || {
             let count = AtomicU64::new(0);
             let mut reader = Reader::new(folders(&apps), colors);
@@ -554,7 +638,9 @@ impl Hands {
                         },
                     )?;
                 }
-                reader.finish(about)
+                let mut phone = reader.finish(about)?;
+                phone.installed = Some(installed);
+                Ok(phone)
             })
         });
         read.await
@@ -610,6 +696,163 @@ async fn details(provider: &UsbmuxdProvider) -> Result<Details, IdeviceError> {
     Ok(about)
 }
 
+/// The reason, if the app is still there.
+async fn delete_app(
+    provider: &UsbmuxdProvider,
+    name: &str,
+    id: &str,
+) -> Result<Result<(), String>, IdeviceError> {
+    // What the window knows can be old: the iPhone has the last word on which app this is.
+    let now = installed_app(provider, id).await?;
+    if now
+        .as_ref()
+        .is_none_or(|a| shown_name(id, &app_name(a)) != name)
+    {
+        return Ok(Err(format!(
+            "{name} was not deleted: the iPhone does not have it like that any more. Scan again."
+        )));
+    }
+    let mut service = open::<InstallationProxyClient>(provider).await?;
+    let answer = timeout(DELETE_WAIT, service.uninstall(id, None)).await;
+    // Whatever it answered, what counts is if it is still there.
+    if installed_app(provider, id).await?.is_none() {
+        return Ok(Ok(()));
+    }
+    let why = match answer {
+        Ok(Err(e)) => explain(&e),
+        Ok(Ok(())) => "it did not say why".into(),
+        Err(_) => "it is taking too long: scan again to know if it did".into(),
+    };
+    Ok(Err(format!("The iPhone did not delete {name}. ({why})")))
+}
+
+/// What the camera mode needs to find a file without a doubt.
+async fn sought(afc: &mut AfcClient, path: &str) -> Result<Option<camera::Sought>, IdeviceError> {
+    let Some(about) = info(afc, path).await?.filter(|i| i.file) else {
+        return Ok(None);
+    };
+    let mut moments = vec![];
+    if !is_video(path) {
+        let mut head = vec![];
+        let mut file = match afc.open(path, AfcFopenMode::RdOnly).await {
+            Ok(file) => file,
+            Err(IdeviceError::Afc(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let read = AsyncReadExt::take(&mut file, HEAD)
+            .read_to_end(&mut head)
+            .await;
+        file.close().await?;
+        read?;
+        moments = camera::taken(&head);
+    }
+    moments.extend([about.modified, about.created].map(|n| n / NANOS));
+    Ok(Some(camera::Sought {
+        path: path.into(),
+        size: about.size,
+        moments,
+    }))
+}
+
+/// The same, with a photo or a video of the camera roll.
+async fn delete_photo(
+    provider: &UsbmuxdProvider,
+    name: &str,
+    photo: &Wanted,
+    known: &Arc<Mutex<camera::Known>>,
+) -> Result<Result<(), String>, IdeviceError> {
+    let mut afc = open::<AfcClient>(provider).await?;
+    if !still(&mut afc, photo).await? {
+        return Ok(Err(format!(
+            "{name} was not deleted: the iPhone does not have it like that any more. Scan again."
+        )));
+    }
+    let udid = provider.udid.clone();
+    let Some(sought) = sought(&mut afc, &photo.path).await? else {
+        return Ok(Err(format!(
+            "{name} was not deleted: iOS does not let it be read."
+        )));
+    };
+    let known = known.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+        camera::delete(&udid, &sought, &mut known)
+    });
+    let answer = answer.await;
+    let answer = answer.unwrap_or_else(|e| Err(e.to_string()));
+    // Whatever it answered, what counts is if it is still there. It can take a moment to go away.
+    let mut left = if answer.is_ok() { 20 } else { 1 };
+    while left > 0 {
+        if !still(&mut afc, photo).await? {
+            return Ok(Ok(()));
+        }
+        left -= 1;
+        sleep(Duration::from_millis(250)).await;
+    }
+    let why = answer.err();
+    let why = why.unwrap_or_else(|| "the iPhone said yes, but it is still there".into());
+    Ok(Err(format!("{name} was not deleted: {why}.")))
+}
+
+/// One of the apps that the person installed, if the iPhone has it now.
+async fn installed_app(
+    provider: &UsbmuxdProvider,
+    id: &str,
+) -> Result<Option<plist::Value>, IdeviceError> {
+    let mut service = open::<InstallationProxyClient>(provider).await?;
+    let mut found = service
+        .get_apps(Some("User"), Some(vec![id.to_owned()]))
+        .await?;
+    Ok(found.remove(id))
+}
+
+/// The iPhone that was read, and its apps that can be deleted: the ones that the person installed.
+#[derive(Default)]
+pub struct Installed {
+    udid: String,
+    /// The name that is shown -> the identifier, or why it cannot be deleted.
+    ids: HashMap<String, Result<String, &'static str>>,
+}
+
+impl Installed {
+    pub fn new(udid: &str, apps: &[plist::Value]) -> Self {
+        let mut ids = HashMap::new();
+        for a in apps {
+            let id = text(a, "CFBundleIdentifier");
+            let user = text(a, "ApplicationType") == "User" && !id.is_empty();
+            ids.entry(shown_name(&id, &app_name(a)).to_owned())
+                .and_modify(|before| *before = Err("Two apps have this name."))
+                .or_insert(if user {
+                    Ok(id)
+                } else {
+                    Err("It came with iOS. It cannot be deleted from here.")
+                });
+        }
+        Self {
+            udid: udid.into(),
+            ids,
+        }
+    }
+
+    pub fn app(&self, name: &str) -> Result<Doomed, &'static str> {
+        let id = self.ids.get(name).cloned();
+        let id = id.unwrap_or(Err("The iPhone does not have it as an app."))?;
+        Ok(Doomed {
+            udid: self.udid.clone(),
+            name: name.into(),
+            what: What::App(id),
+        })
+    }
+
+    pub fn photo(&self, name: &str, photo: Wanted) -> Doomed {
+        Doomed {
+            udid: self.udid.clone(),
+            name: name.into(),
+            what: What::Photo(photo),
+        }
+    }
+}
+
 /// The installed apps. iOS takes a few seconds to add up their sizes.
 async fn apps(provider: &UsbmuxdProvider, sizes: bool) -> Result<Vec<plist::Value>, IdeviceError> {
     let mut wanted = vec![
@@ -619,6 +862,7 @@ async fn apps(provider: &UsbmuxdProvider, sizes: bool) -> Result<Vec<plist::Valu
         "Path",
         "Container",
         "GroupContainers",
+        "ApplicationType",
     ];
     if sizes {
         wanted.extend(["StaticDiskUsage", "DynamicDiskUsage"]);
@@ -762,7 +1006,7 @@ impl Info {
     }
 
     pub fn date(&self) -> u32 {
-        let seconds = |nanos: i64| (nanos / 1_000_000_000).max(0) as u64;
+        let seconds = |nanos: i64| (nanos / NANOS).max(0) as u64;
         let now = chrono::Utc::now().timestamp().max(0) as u64;
         when(seconds(self.modified), seconds(self.created), now)
     }
@@ -911,6 +1155,35 @@ mod tests {
         assert_eq!(names[&uuid("C")], "WhatsApp");
     }
 
+    #[test]
+    fn only_the_apps_of_the_person_can_be_deleted() {
+        let named = |id: &str, name: &str, kind: &str| {
+            app(&[
+                ("CFBundleIdentifier", id.into()),
+                ("CFBundleDisplayName", name.into()),
+                ("ApplicationType", kind.into()),
+            ])
+        };
+        let all = Installed::new(
+            "one",
+            &[
+                named("com.game", "Game", "User"),
+                named("com.apple.Maps", "Maps", "System"),
+                named("com.a.notes", "Notes", "User"),
+                named("com.b.notes", "Notes", "User"),
+                app(&[("CFBundleIdentifier", "com.unknown".into())]),
+            ],
+        );
+        let game = all.app("Game").unwrap();
+        assert_eq!(
+            (&*game.udid, game.what),
+            ("one", What::App("com.game".into()))
+        );
+        for other in ["Maps", "Notes", "com.unknown", "Something else"] {
+            assert!(all.app(other).is_err(), "{other}");
+        }
+    }
+
     #[tokio::test]
     async fn asks_again_only_when_the_line_is_full() {
         let fails = |kind: std::io::ErrorKind| IdeviceError::Socket(kind.into());
@@ -935,6 +1208,47 @@ mod tests {
         let answer: Result<(), _> = patiently!(ask(std::io::ErrorKind::NotFound));
         assert!(answer.is_err());
         assert_eq!(times, 1);
+    }
+
+    /// With an iPhone, deletes nothing: cargo test --release -- --ignored --nocapture real_camera
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore]
+    async fn real_camera() {
+        let d = plugged().await.unwrap().unwrap();
+        let provider = d.to_provider(UsbmuxdAddr::from_env_var().unwrap(), "phonediskgrid");
+        let mut afc = open::<AfcClient>(&provider).await.unwrap();
+        let mut all = vec![];
+        for folder in list(&mut afc, "/DCIM").await.unwrap() {
+            all.extend(list(&mut afc, &folder).await.unwrap());
+        }
+        let stem = |p: &str| p.rsplit_once('.').unwrap().0.to_owned();
+        let photos = all.iter().filter(|p| !is_video(p)).map(|p| stem(p));
+        let photos: std::collections::HashSet<_> = photos.collect();
+        // The part of a Live Photo that moves is not deleted alone.
+        all.retain(|p| !p.ends_with(".AAE") && !(is_video(p) && photos.contains(&stem(p))));
+        let start = std::time::Instant::now();
+        let (mut sure, mut doubts) = (0, std::collections::BTreeMap::new());
+        let (mut times, mut known) = (vec![], camera::Known::new());
+        // Some from all over, in no order. It gets faster as it knows more months.
+        for i in 0.. {
+            if start.elapsed().as_secs() > 60 {
+                break;
+            }
+            let path = &all[i * 7919 % all.len()];
+            let once = std::time::Instant::now();
+            let photo = sought(&mut afc, path).await.unwrap().unwrap();
+            match camera::rehearse(&d.udid, &photo, &mut known) {
+                Ok(()) => sure += 1,
+                Err(why) => *doubts.entry(why).or_insert(0) += 1,
+            }
+            times.push(once.elapsed().as_secs_f32());
+        }
+        println!("the last one: {:.1} s", times[times.len() - 1]);
+        times.sort_by(f32::total_cmp);
+        println!("sure of {sure} of {}; the others: {doubts:?}", times.len());
+        let (middle, worst) = (times[times.len() / 2], times[times.len() - 1]);
+        println!("middle {middle:.1} s, worst {worst:.1} s");
     }
 
     /// With an iPhone: cargo test --release -- --ignored --nocapture real_pictures
@@ -1014,12 +1328,26 @@ mod tests {
                 println!("  {:>14}  {}", p.tree[c].size, p.tree[c].name);
             }
             println!("  {:?}", p.notices);
+            // Nothing is deleted: it only counts the ones that could be.
+            let ours = p.installed.as_ref().unwrap();
+            let kids = |id: u32| p.tree[id].children.iter();
+            let apps = kids(0).find(|&&id| p.tree[id].kind == crate::tree::Kind::Apps);
+            let mut can = 0;
+            let mut cannot = std::collections::BTreeMap::new();
+            for &id in kids(*apps.unwrap()) {
+                match ours.app(&p.tree[id].name) {
+                    Ok(_) => can += 1,
+                    Err(why) => *cannot.entry(why).or_insert(0) += 1,
+                }
+            }
+            println!("  apps that can be deleted: {can}; the others: {cannot:?}");
         };
         wait("connect", &|s| s.cable == Cable::Ready);
         link.order(Order::Scan);
         wait("start", &|s| s.job.is_some());
         wait("files", &|s| matches!(s.job, Some(Job::Files { .. })));
-        wait("apps", &|s| s.job == Some(Job::Apps));
+        // The last part can be over before looking.
+        wait("apps", &|s| matches!(s.job, Some(Job::Apps) | None));
         wait("scan", &|s| s.job.is_none());
         assert_eq!(link.status().error, None);
         show(link.result().unwrap());

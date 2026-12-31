@@ -1,6 +1,6 @@
 # PhoneDiskGrid
 
-See what fills your phone, as a grid of coloured squares. Works with iPhone. It only reads: nothing is deleted or changed, and the data does not leave your computer.
+See what fills your phone, as a grid of coloured squares. Works with iPhone. The data does not leave your computer, and nothing is deleted or changed, unless you ask it to delete something: then it asks you first.
 
 ## Use
 
@@ -23,7 +23,7 @@ So far it has only been tried on Linux, with an iPhone 13 (iOS 27.2.1).
 
 Next to the grid there is a list, with folders that open in place and columns to sort by size, share, files or date.
 
-Click a file, or go into a block, to see its path on the iPhone, copy it, and read where on the iPhone it can be deleted. Of a photo or a video it also shows its picture, while the iPhone is plugged in.
+Click a file, or go into a block, to see its path on the iPhone, copy it, and read where on the iPhone it can be deleted. Of a photo or a video it also shows its picture, while the iPhone is plugged in. The right button of the mouse has more options, like deleting an app or, on Linux, a photo or a video.
 
 ## Work on it
 

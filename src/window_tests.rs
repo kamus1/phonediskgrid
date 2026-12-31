@@ -1,12 +1,13 @@
 //! Uses the whole window without opening it. With SHOTS=<folder> it also saves pictures of it.
 
-use eframe::egui::{Color32, ColorImage, Key, OutputCommand, Theme, Vec2, vec2};
+use eframe::egui::{Color32, ColorImage, Key, OutputCommand, Theme, Vec2, accesskit::Role, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
     app::App,
-    phone::{Cable, Found, Job, Link, Order},
+    camera,
+    phone::{Cable, Found, Installed, Job, Link, Order, What},
     sort::{AppSize, Details, Media, from_cable},
     theme,
     tree::{Phone, example},
@@ -77,6 +78,47 @@ fn scanned() -> Phone {
         app("Game", 4_000, 9_000),
     ];
     from_cable(about, &files, &apps, Default::default())
+}
+
+/// The same, with a game that can be deleted and an app of iOS that cannot.
+fn mine() -> Phone {
+    let app = |id: &str, name: &str, kind: &str| {
+        plist::Value::from(plist::Dictionary::from_iter([
+            ("CFBundleIdentifier", id),
+            ("CFBundleDisplayName", name),
+            ("ApplicationType", kind),
+        ]))
+    };
+    let apps = [
+        app("com.example.game", "Game", "User"),
+        app("com.apple.Maps", "Maps", "System"),
+    ];
+    let mut phone = scanned();
+    phone.installed = Some(Installed::new("one", &apps));
+    phone
+}
+
+/// The window with an iPhone that is plugged in, inside of the folder of the apps.
+fn among_apps(theme: Theme) -> (Window, UnboundedReceiver<Order>) {
+    let (mut h, mut orders) = window(theme, NORMAL, Some(mine()));
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "one".into();
+    h.run();
+    h.get_all_by_label("Apps").next().unwrap().click();
+    h.run();
+    while orders.try_recv().is_ok() {}
+    (h, orders)
+}
+
+fn options(h: &mut Window, name: &str) {
+    // The note beside the pointer has the name too, and at the top the colours do: the list is
+    // the one at the right.
+    let all = h.get_all_by_role_and_label(Role::Button, name);
+    let row = all.max_by_key(|n| n.rect().left() as i32);
+    row.unwrap().click_secondary();
+    h.run_steps(8);
+    let short = name.rsplit('/').next().unwrap();
+    h.get_by_label(&format!("Options of {short}"));
 }
 
 const NORMAL: Vec2 = vec2(1220.0, 800.0);
@@ -382,6 +424,338 @@ fn it_scans_by_itself_and_opens_the_report_of_the_iphone() {
     h.run();
     assert!(matches!(orders.try_recv(), Ok(Order::Look)));
     assert!(orders.try_recv().is_err());
+}
+
+#[test]
+fn only_the_red_button_deletes_an_app() {
+    let (mut h, mut orders) = among_apps(Theme::Dark);
+    let open = |h: &Window| h.query_by_label("Delete Game?").is_some();
+    let ask = |h: &mut Window| {
+        options(h, "Game");
+        h.get_by_label("Delete Game…").click();
+        h.run();
+        assert!(open(h));
+        assert!(h.query_by_label("Options of Game").is_none());
+    };
+    options(&mut h, "Game");
+    h.get_by_label("About Game");
+    shot(&mut h, "options-dark");
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Options of Game").is_none());
+    h.get_by_label("About Game");
+
+    // Nothing else says yes, and the window stays where it was.
+    for key in [Key::Escape, Key::Enter, Key::Space] {
+        ask(&mut h);
+        h.run_steps(40);
+        h.key_press(key);
+        h.run();
+        assert!(!open(&h), "{key:?}");
+        h.get_by_label("About Game");
+    }
+    ask(&mut h);
+    h.run_steps(40);
+    shot(&mut h, "question-dark");
+    let outside = eframe::egui::pos2(30.0, 700.0);
+    for pressed in [true, false] {
+        h.event(eframe::egui::Event::PointerMoved(outside));
+        h.event(eframe::egui::Event::PointerButton {
+            pos: outside,
+            button: eframe::egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+    }
+    h.run();
+    assert!(!open(&h));
+    ask(&mut h);
+    h.run_steps(40);
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!open(&h));
+    // The second click of a double click.
+    ask(&mut h);
+    h.get_by_label("Delete").click();
+    h.run();
+    assert!(orders.try_recv().is_err());
+    if !open(&h) {
+        ask(&mut h);
+    }
+
+    h.run_steps(40);
+    h.get_by_label("Delete").click();
+    h.run();
+    assert!(!open(&h));
+    let Ok(Order::Delete(app)) = orders.try_recv() else {
+        panic!("it was not asked for");
+    };
+    assert_eq!(app.udid, "one");
+    assert_eq!(app.what, What::App("com.example.game".into()));
+    assert!(orders.try_recv().is_err(), "only once");
+
+    // It is still there until the iPhone says so.
+    h.get_by_label("110 GB");
+    let row = |h: &Window| h.query_by_role_and_label(Role::Button, "Game").is_some();
+    assert!(row(&h));
+    h.state_mut().link.status().job = Some(Job::Deleting("Game".into()));
+    h.run_steps(5);
+    h.get_by_label("Deleting Game");
+    options(&mut h, "Game");
+    h.get_by_label("Wait until the iPhone has been read.");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+
+    // Only the app that was asked for, of the iPhone that is on the screen.
+    let other = crate::phone::Doomed {
+        udid: "two".into(),
+        ..app.clone()
+    };
+    h.state_mut().link.status().job = None;
+    h.state_mut().link.status().deleted = Some(other);
+    h.run();
+    assert!(row(&h));
+    assert!(orders.try_recv().is_err());
+    h.state_mut().link.status().deleted = Some(app);
+    h.run();
+    assert!(!row(&h));
+    h.get_by_label("Spotify");
+    h.get_by_label("97 GB");
+    h.get_by_label("31 GB");
+    assert!(matches!(orders.try_recv(), Ok(Order::Scan)));
+    shot(&mut h, "deleted-dark");
+}
+
+#[test]
+fn a_photo_is_deleted_after_seeing_it() {
+    if !camera::AVAILABLE {
+        return;
+    }
+    const M: u64 = 1_000_000;
+    let about = Details {
+        name: "Ana's iPhone".into(),
+        total: 128_000 * M,
+        free: 60_000 * M,
+        ..Default::default()
+    };
+    let file = |name: String, size: u64| Media {
+        path: format!("/DCIM/100APPLE/{name}"),
+        size: size * M,
+        exact: size * M,
+        modified: 1_790_000_000,
+    };
+    let mut files: Vec<_> = (0..60)
+        .map(|i| file(format!("IMG_{i:04}.HEIC"), 1000 - i))
+        .collect();
+    files.push(file("IMG_0050.MOV".into(), 300));
+    let mut phone = from_cable(about, &files, &[], Default::default());
+    phone.installed = Some(Installed::new("one", &[]));
+
+    let (mut h, mut orders) = window(Theme::Dark, NORMAL, Some(phone));
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "one".into();
+    h.run();
+    while orders.try_recv().is_ok() {}
+    h.get_by_label("68 GB");
+    options(&mut h, "Photos and videos");
+    h.get_by_label("Choose one photo or one video.");
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_by_label("Biggest files").click();
+    h.run();
+    h.hover_at(eframe::egui::pos2(1050.0, 400.0));
+    h.event(eframe::egui::Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -2100.0),
+        phase: eframe::egui::TouchPhase::Move,
+        source: eframe::egui::MouseWheelSource::Unknown,
+        modifiers: Default::default(),
+    });
+    h.run();
+    let row = |h: &Window, name: &str| {
+        let row = h.query_by_role_and_label(Role::Button, name);
+        row.map(|r| r.rect().top())
+    };
+    options(&mut h, "100APPLE/IMG_0050.HEIC");
+    h.get_by_label("Delete IMG_0050.HEIC…").click();
+    h.run_steps(40);
+    h.get_by_label("Delete IMG_0050.HEIC?");
+    let wanted = h.state().link.desk.wanted();
+    assert_eq!(wanted[0].path, "/DCIM/100APPLE/IMG_0050.HEIC");
+    let picture = ColorImage::filled([480, 360], Color32::from_rgb(90, 140, 120));
+    h.state().link.desk.give(wanted[0].clone(), Some(picture));
+    h.run_steps(40);
+    assert!(
+        h.get_all_by_label("Picture of 100APPLE/IMG_0050.HEIC")
+            .count()
+            > 1
+    );
+    shot(&mut h, "question-photo-dark");
+    h.get_by_label("Delete").click();
+    h.run();
+    let Ok(Order::Delete(gone)) = orders.try_recv() else {
+        panic!("it was not asked for");
+    };
+    assert_eq!(gone.what, What::Photo(wanted[0].clone()));
+
+    // It goes away with the part that moves, without another scan, and the list stays there.
+    h.hover_at(eframe::egui::pos2(5.0, 5.0));
+    h.run();
+    let before = row(&h, "100APPLE/IMG_0049.HEIC").unwrap();
+    h.state_mut().link.status().deleted = Some(gone);
+    h.run();
+    assert_eq!(row(&h, "100APPLE/IMG_0050.HEIC"), None);
+    let after = row(&h, "100APPLE/IMG_0049.HEIC").unwrap();
+    assert!((before - after).abs() < 200.0, "from {before} to {after}");
+    assert!(orders.try_recv().is_err());
+    h.get_by_label("Contents").click();
+    h.run();
+    h.get_all_by_label("Photos and videos")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    assert_eq!(row(&h, "Live Photos (video part)"), None);
+    // 68 GB were used, and 950 + 300 MB went away.
+    h.get_by_label("66.8 GB");
+}
+
+#[test]
+fn what_cannot_be_deleted_says_why() {
+    let (mut h, _orders) = among_apps(Theme::Light);
+    // From inside of an app, it says that all of it goes away.
+    h.get_by_label("Game").click();
+    h.run();
+    options(&mut h, "Documents and data");
+    h.get_by_label("Delete all of Game…").click();
+    h.run();
+    h.get_by_label("Delete Game?");
+    for _ in 0..2 {
+        h.key_press(Key::Escape);
+        h.run();
+    }
+    let why = |h: &mut Window, name: &str, words: &str| {
+        options(h, name);
+        assert!(h.query_by_label(&format!("Delete {name}…")).is_none());
+        h.get_by_label("Delete, not available");
+        h.get_by_label(words);
+    };
+    why(
+        &mut h,
+        "Maps",
+        "It came with iOS. It cannot be deleted from here.",
+    );
+    shot(&mut h, "options-grey-light");
+    h.key_press(Key::Escape);
+    h.run();
+    why(&mut h, "Spotify", "The iPhone does not have it as an app.");
+    h.key_press(Key::Escape);
+    h.run();
+    h.state_mut().link.status().udid = "two".into();
+    why(&mut h, "Game", "This is not the iPhone that is plugged in.");
+    h.key_press(Key::Escape);
+    h.run();
+    h.state_mut().link.status().cable = Cable::Unplugged;
+    why(&mut h, "Game", "Plug the iPhone in to delete it.");
+    h.key_press(Key::Escape);
+    h.run();
+
+    // Unplugged with the question open.
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "one".into();
+    h.run();
+    options(&mut h, "Game");
+    h.get_by_label("Delete Game…").click();
+    h.run_steps(40);
+    h.get_by_label("Delete");
+    h.state_mut().link.status().cable = Cable::Unplugged;
+    h.run();
+    assert!(h.query_by_label("Delete").is_none());
+    h.get_by_label("Plug the iPhone in to delete it.");
+
+    // Made-up data, and a photo.
+    let (mut h, _orders) = window(Theme::Light, NORMAL, Some(example(1)));
+    options(&mut h, "iCloud Drive");
+    h.get_by_label("This is deleted on the iPhone, in Files.");
+}
+
+#[test]
+fn the_menu_opens_copies_and_changes_the_view() {
+    let (mut h, _orders) = window(Theme::Light, NORMAL, Some(example(1)));
+    options(&mut h, "Apps");
+    h.get_by_label("Choose one of the apps.");
+    assert!(h.query_by_label("Copy the path").is_none());
+    h.get_by_label("Open").click();
+    h.run();
+    options(&mut h, "WhatsApp");
+    // A click outside only closes it.
+    h.get_by_label("Genshin Impact").click();
+    h.run();
+    assert!(h.query_by_label("Options of WhatsApp").is_none());
+    h.get_by_label("About WhatsApp");
+    options(&mut h, "WhatsApp");
+    // On another one, it changes to that one.
+    options(&mut h, "Genshin Impact");
+    h.key_press(Key::Escape);
+    h.run();
+    options(&mut h, "Spotify");
+    assert!(h.query_by_label("Options of WhatsApp").is_none());
+    h.get_by_label("This is made-up data.");
+    h.get_by_label("Copy the path").click();
+    h.step();
+    h.run_steps(2);
+    h.get_by_label("Copied");
+    h.run();
+    options(&mut h, "Spotify");
+    h.get_by_label("See it in the list").click();
+    h.run();
+    h.get_by_label("Close Spotify");
+    h.get_by_label("About Spotify");
+
+    // In the rows of the list, and in the card.
+    options(&mut h, "WhatsApp");
+    h.get_by_label("About WhatsApp");
+    shot(&mut h, "options-list-light");
+    h.get_by_label("See it in the grid").click();
+    h.run();
+    h.get_by_label("About WhatsApp").click_secondary();
+    h.run();
+    h.get_by_label("Options of WhatsApp");
+    assert!(h.query_by_label("Open").is_none(), "it is already open");
+    h.key_press(Key::Escape);
+    h.run();
+
+    // In the grid, what is under the pointer.
+    let map = h.get_by_label("Map of the used space").rect();
+    h.get_by_label("Map of the used space").click_secondary();
+    h.run();
+    h.get_by_label("See it in the list");
+    assert!(map.width() > 300.0);
+    shot(&mut h, "options-map-light");
+}
+
+#[test]
+fn a_new_scan_stays_in_the_same_place() {
+    let (mut h, _orders) = among_apps(Theme::Dark);
+    h.get_by_label("Game").click();
+    h.run();
+    h.state_mut().show(mine());
+    h.run();
+    h.get_by_label("About Game");
+    h.get_by_label("List").click();
+    h.run();
+    h.state_mut().show(mine());
+    h.run();
+    h.get_by_label("Close Apps");
+    h.get_by_label("About Game");
+    // Another iPhone starts from the top.
+    h.state_mut().show(Phone {
+        name: "Another".into(),
+        ..mine()
+    });
+    h.run();
+    h.get_by_label("Open Apps");
+    assert!(h.query_by_label("About Game").is_none());
 }
 
 #[test]

@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use crate::{
     branch::Branch,
     colors::{Colors, Tint},
+    phone::{Doomed, Installed, What},
+    pictures::Wanted,
     sort::{Details, LIVE, Sorter, is_video},
 };
 
@@ -183,6 +185,67 @@ impl Tree {
         path
     }
 
+    /// The names on the way to `id`, to find the same thing in another tree.
+    fn names(&self, id: Id) -> impl Iterator<Item = &str> {
+        let path = self.path(id).into_iter().skip(1);
+        path.map(|id| self[id].name.as_str())
+    }
+
+    fn child(&self, id: Id, name: &str) -> Option<Id> {
+        let mut kids = self[id].children.iter().copied();
+        kids.find(|&kid| self[kid].name == name)
+    }
+
+    /// The same thing in `other`, and if it is not there, the closest one around it.
+    pub fn closest_in(&self, id: Id, other: &Self) -> Id {
+        let mut at = ROOT;
+        for name in self.names(id) {
+            match other.child(at, name) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        at
+    }
+
+    pub fn same_in(&self, id: Id, other: &Self) -> Option<Id> {
+        self.names(id)
+            .try_fold(ROOT, |at, name| other.child(at, name))
+    }
+
+    /// The app that `id` is, or is inside of.
+    pub fn app(&self, id: Id) -> Option<Id> {
+        let path = self.path(id);
+        let app = *path.get(2)?;
+        (self[path[1]].kind == Kind::Apps).then_some(app)
+    }
+
+    /// Takes it away, with all it has inside. The folders around it that get empty go away too.
+    pub fn remove(&mut self, id: Id) {
+        let (size, files) = (self[id].size, self[id].files);
+        let mut gone = id;
+        let mut at = id;
+        while at != ROOT {
+            at = self[at].parent;
+            let node = &mut self.nodes[at as usize];
+            node.size -= size;
+            node.files -= files;
+            if node.size == 0 && at != ROOT {
+                gone = at;
+            }
+        }
+        let above = self[gone].parent;
+        self.nodes[above as usize]
+            .children
+            .retain(|&kid| kid != gone);
+        for at in self.path(above).into_iter().rev() {
+            let kids = self[at].children.iter();
+            let newest = kids.map(|&kid| self[kid].modified).max();
+            self.nodes[at as usize].modified = newest.unwrap_or(0);
+            self.close(at);
+        }
+    }
+
     /// Where it is on the iPhone. What is shown as one can be in several folders, or in none.
     pub fn places(&self, id: Id) -> Vec<String> {
         let mut inside = String::new();
@@ -324,9 +387,59 @@ pub struct Phone {
     pub source: Source,
     pub notices: Vec<Notice>,
     pub tree: Tree,
+    /// Only when it comes from an iPhone that is plugged in.
+    pub installed: Option<Installed>,
 }
 
 impl Phone {
+    /// Takes away what is not on the iPhone any more. False if it was not from here.
+    pub fn forget(&mut self, gone: &Doomed) -> bool {
+        let Some(installed) = &self.installed else {
+            return false;
+        };
+        let ids = match &gone.what {
+            What::App(_) if installed.app(&gone.name).as_ref() == Ok(gone) => {
+                let apps = self.group(Kind::Apps);
+                let app = apps.and_then(|apps| self.tree.child(apps, &gone.name));
+                app.into_iter().collect()
+            }
+            What::Photo(photo) if installed.photo(&gone.name, photo.clone()) == *gone => {
+                self.photo(photo)
+            }
+            _ => vec![],
+        };
+        for &id in &ids {
+            self.used -= self.tree[id].size.min(self.used);
+            self.tree.remove(id);
+        }
+        !ids.is_empty()
+    }
+
+    fn group(&self, kind: Kind) -> Option<Id> {
+        let mut groups = self.tree[ROOT].children.iter().copied();
+        groups.find(|&id| self.tree[id].kind == kind)
+    }
+
+    /// A file of the camera roll, and the part that moves if it is a Live Photo.
+    fn photo(&self, photo: &Wanted) -> Vec<Id> {
+        let tree = &self.tree;
+        let stem = |name: &str| name.rsplit_once('.').map(|(stem, _)| stem.to_owned());
+        let name = photo.path.trim_start_matches("/DCIM/");
+        let mut found = vec![];
+        let group = self.group(Kind::Photos).map(|g| &tree[g].children);
+        for &part in group.into_iter().flatten() {
+            let live = tree[part].name == LIVE && !is_video(name);
+            for &id in &tree[part].children {
+                let file = &tree[id].name;
+                let itself = file == name && Wanted::new(tree, id).as_ref() == Some(photo);
+                if itself || live && stem(file).is_some() && stem(file) == stem(name) {
+                    found.push(id);
+                }
+            }
+        }
+        found
+    }
+
     /// Over the cable, each app counts as one or two items and not by its files.
     pub fn files_text(&self, n: u32) -> String {
         let name = match self.source {
@@ -490,6 +603,43 @@ mod tests {
                 assert!(n.children.is_sorted_by(|&a, &b| t[a].size >= t[b].size));
             }
         }
+    }
+
+    #[test]
+    fn taking_something_away_leaves_the_rest_adding_up() {
+        let mut t = example(1).tree;
+        let find = |t: &Tree, names: &[&str]| {
+            let next = |at, name: &&str| t.child(at, name);
+            names.iter().try_fold(ROOT, next).unwrap()
+        };
+        let app = find(&t, &["Apps", "WhatsApp"]);
+        let inside = t[app].children[0];
+        assert_eq!((t.app(app), t.app(inside)), (Some(app), Some(app)));
+        assert_eq!(t.app(t[app].parent), None);
+        let whole = (t[ROOT].size, t[ROOT].files);
+        let gone = (t[app].size, t[app].files);
+        t.remove(app);
+        assert_eq!(t[ROOT].size, whole.0 - gone.0);
+        assert_eq!(t[ROOT].files, whole.1 - gone.1);
+        let mut pending = vec![ROOT];
+        while let Some(id) = pending.pop() {
+            assert_ne!(id, app);
+            let kids = &t[id].children;
+            if !kids.is_empty() {
+                assert_eq!(t[id].size, kids.iter().map(|&c| t[c].size).sum::<u64>());
+                assert!(kids.is_sorted_by(|&a, &b| t[a].size >= t[b].size));
+            }
+            pending.extend(kids);
+        }
+        // What it leaves behind takes to the closest folder that is still there.
+        assert_eq!(t.closest_in(inside, &t), find(&t, &["Apps"]));
+        assert_eq!(t.same_in(inside, &t), None);
+
+        // A folder with nothing left inside goes away too.
+        for id in t[find(&t, &["Apps"])].children.clone() {
+            t.remove(id);
+        }
+        assert_eq!(t.child(ROOT, "Apps"), None);
     }
 
     #[test]

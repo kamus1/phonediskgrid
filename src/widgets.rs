@@ -3,13 +3,17 @@
 use std::{ops::Range, sync::Arc};
 
 use eframe::egui::{
-    self, Color32, CursorIcon, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response, Role,
-    Sense, Stroke, StrokeKind, Theme, Ui, Vec2, WidgetInfo, pos2,
+    self, Align2, Color32, CursorIcon, FontId, Frame, Galley, Margin, Painter, Pos2, Rect,
+    Response, Role, Sense, Stroke, StrokeKind, Theme, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
 
-use crate::theme::{Palette, strong, text};
+use crate::{
+    pictures::Picture,
+    sort::is_video,
+    theme::{Palette, strong, text},
+};
 
 /// Says what something is to those who cannot see it, and to the tests.
 pub fn describe(r: &Response, role: Role, name: &str) {
@@ -219,4 +223,42 @@ fn sun(painter: &Painter, c: Pos2, color: Color32) {
         let d = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
         painter.line_segment([c + d * 6.2, c + d * 8.2], Stroke::new(1.6, color));
     }
+}
+
+/// A picture inside of `room`, or what there is to say while there is none.
+pub fn picture_of(ui: &mut Ui, picture: &Picture, name: &str, room: Vec2, p: &Palette) -> Response {
+    let (rect, r) = ui.allocate_exact_size(room, Sense::click());
+    let texture = match picture {
+        Picture::Ready(texture) => texture,
+        Picture::Waiting => {
+            ui.painter().rect_filled(rect, 8, p.line);
+            return r;
+        }
+        Picture::Nothing(why) => {
+            ui.painter().rect_filled(rect, 8, p.line);
+            describe(&r, Role::Label, why);
+            let middle = Align2::CENTER_CENTER;
+            ui.painter()
+                .text(rect.center(), middle, why, text(12.5), p.muted);
+            return r;
+        }
+    };
+    describe(&r, Role::Image, &format!("Picture of {name}"));
+    let size = texture.resolution_vec2();
+    let size = size * (room / size).min_elem();
+    let at = Rect::from_center_size(rect.center(), size);
+    egui::Image::new(texture).corner_radius(8).paint_at(ui, at);
+    if is_video(name) {
+        let c = at.center();
+        ui.painter()
+            .circle_filled(c, 18.0, Color32::from_black_alpha(140));
+        let points = [vec2(-5.0, -8.0), vec2(9.0, 0.0), vec2(-5.0, 8.0)];
+        let points = points.map(|v| c + v).to_vec();
+        ui.painter().add(egui::Shape::convex_polygon(
+            points,
+            Color32::WHITE,
+            Stroke::NONE,
+        ));
+    }
+    r
 }

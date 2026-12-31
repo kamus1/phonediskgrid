@@ -30,8 +30,8 @@ const MOST: usize = 80;
 pub struct Wanted {
     /// It starts inside of the folder `Media`.
     pub path: String,
-    size: u64,
-    modified: u32,
+    pub size: u64,
+    pub modified: u32,
 }
 
 impl Wanted {
@@ -180,14 +180,17 @@ pub async fn serve(provider: UsbmuxdProvider, desk: Arc<Desk>, redraw: Redraw) {
     }
 }
 
+/// If the file is on the iPhone, and it is the same one.
+pub async fn still(afc: &mut AfcClient, wanted: &Wanted) -> Result<bool, IdeviceError> {
+    let now = info(afc, &wanted.path).await?;
+    Ok(now.is_some_and(|i| i.space() == wanted.size && i.date() == wanted.modified))
+}
+
 pub async fn find(
     afc: &mut AfcClient,
     wanted: &Wanted,
 ) -> Result<Option<ColorImage>, IdeviceError> {
-    let same = info(afc, &wanted.path)
-        .await?
-        .is_some_and(|i| i.space() == wanted.size && i.date() == wanted.modified);
-    if !same {
+    if !still(afc, wanted).await? {
         return Ok(None);
     }
     let mut names = vec![wanted.path.clone()];

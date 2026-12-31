@@ -8,11 +8,12 @@ use eframe::egui::{
 };
 
 use crate::{
-    phone::{Cable, Found, Job, Link, Order},
+    menu::Outside,
+    phone::{Cable, Doomed, Found, Job, Link, Order, What},
     pictures::Album,
     theme::{Palette, strong, text},
     tree::{Kind, Source, count_text, example, size_text},
-    viewer::Viewer,
+    viewer::{Viewer, Want},
     widgets::{self, button, describe, menu_row, progress},
 };
 
@@ -39,6 +40,8 @@ enum Ask {
     Choose,
     Steps,
     Example,
+    /// After confirming it.
+    Delete(Doomed),
 }
 
 impl App {
@@ -63,6 +66,15 @@ impl App {
     fn advance(&mut self, ctx: &Context) {
         if let Some(phone) = self.link.result() {
             self.viewer = Some(Viewer::new(phone, self.album.clone(), self.viewer.as_ref()));
+        }
+        let gone = self.link.status().deleted.take();
+        // An app takes more than its own size, and that is only known by asking again.
+        if let (Some(gone), Some(viewer)) = (gone, &mut self.viewer)
+            && viewer.forget(&gone)
+            && matches!(gone.what, What::App(_))
+            && viewer.phone.source == Source::Cable
+        {
+            self.link.order(Order::Scan);
         }
         let (ready, busy) = {
             let s = self.link.status();
@@ -106,6 +118,7 @@ impl App {
             }
             Ask::Report(found) => self.link.order(Order::Open(found)),
             Ask::Steps => self.steps = true,
+            Ask::Delete(this) => self.link.order(Order::Delete(this)),
             Ask::Example => self.viewer = Some(Viewer::new(example(1), self.album.clone(), None)),
             Ask::Choose if self.choosing.is_none() => {
                 let (send, receive) = mpsc::channel();
@@ -355,6 +368,7 @@ struct Now {
     job: Option<Job>,
     error: Option<String>,
     reports: Vec<Found>,
+    udid: String,
 }
 
 impl eframe::App for App {
@@ -369,6 +383,7 @@ impl eframe::App for App {
                 job: s.job.clone().filter(|j| *j != Job::Looking),
                 error: s.error.clone(),
                 reports: s.reports.clone().unwrap_or_default(),
+                udid: s.udid.clone(),
             }
         };
         self.album.receive(&ctx, now.cable == Cable::Ready);
@@ -381,11 +396,20 @@ impl eframe::App for App {
             }
         });
         if let Some(viewer) = &mut self.viewer {
-            if viewer.show(ui, !now.reports.is_empty(), p) {
-                ask = Some(match now.reports.first() {
-                    Some(newest) => Ask::Report(newest.clone()),
-                    None => Ask::Steps,
-                });
+            let outside = Outside {
+                reports: !now.reports.is_empty(),
+                udid: (now.cable == Cable::Ready).then(|| now.udid.clone()),
+                busy: now.job.is_some(),
+            };
+            match viewer.show(ui, &outside, p) {
+                Some(Want::Delete(this)) => ask = Some(Ask::Delete(this)),
+                Some(Want::Report) => {
+                    ask = Some(match now.reports.first() {
+                        Some(newest) => Ask::Report(newest.clone()),
+                        None => Ask::Steps,
+                    });
+                }
+                None => {}
             }
         } else {
             egui::CentralPanel::default()
@@ -448,6 +472,7 @@ fn told(job: &Job) -> (String, Option<f32>) {
     let part = |done: u64, total: u64| (total > 0).then_some(done as f32 / total as f32);
     match *job {
         Job::Looking => (String::new(), None),
+        Job::Deleting(ref name) => (format!("Deleting {name}"), None),
         Job::Apps => ("Adding up the size of the apps".into(), None),
         Job::Files { files, bytes } => {
             let words = format!("{} files · {}", count_text(files as u32), size_text(bytes));
