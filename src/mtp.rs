@@ -38,6 +38,9 @@ const TOO_MUCH: u64 = 1 << 50;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Place {
     pub id: String,
+    /// It is the same after it is plugged in again, if the phone or the computer can tell. `id` is not.
+    pub who: String,
+    pub name: String,
     /// False if it is only charging, and shows no files at all.
     pub files: bool,
 }
@@ -567,7 +570,10 @@ mod tests {
             for fast in [files.fast, Fast::No] {
                 files.fast = fast;
                 let (start, mut many) = (std::time::Instant::now(), 0);
-                let phone = crate::android::scan(&mut files, |files, _| many = files);
+                let phone = crate::android::scan(&mut files, |files, _| {
+                    many = files;
+                    true
+                });
                 let (time, fast) = (start.elapsed(), files.fast);
                 match phone {
                     Ok(phone) => {
@@ -581,6 +587,58 @@ mod tests {
                     Err(e) => println!("{e}, after {many} files and {time:.1?}"),
                 }
             }
+        }
+    }
+
+    /// The same, for the pictures. It only counts them: cargo test -- --ignored --nocapture real_thumbs
+    #[test]
+    #[ignore]
+    fn real_thumbs() {
+        use crate::{
+            pictures::{Wanted, decode},
+            tree::{Kind, ROOT},
+        };
+        use std::{collections::BTreeMap, time::Instant};
+        for place in plugged().into_iter().filter(|p| p.files) {
+            let mut files = Files::new(open(&place.id).unwrap()).unwrap();
+            let start = Instant::now();
+            let phone = crate::android::scan(&mut files, |_, _| true).unwrap();
+            println!("scanned in {:.1?}", start.elapsed());
+            let (mut all, mut pending) = (vec![], vec![ROOT]);
+            while let Some(id) = pending.pop() {
+                pending.extend(&phone.tree[id].children);
+                if phone.tree[id].kind == Kind::Photos {
+                    all.extend(Wanted::new(&phone.tree, id));
+                }
+            }
+            let (mut found, mut times) = (BTreeMap::new(), vec![]);
+            let start = Instant::now();
+            // Some from all over, in no order.
+            for i in 0..all.len().min(300) {
+                if start.elapsed().as_secs() > 30 {
+                    break;
+                }
+                let w = &all[i * 7919 % all.len()];
+                let once = Instant::now();
+                let answer = match files.picture(&w.path, w.size, w.modified) {
+                    Ok(Some(data)) => match decode(&data) {
+                        Some(p) => {
+                            format!("{} x {}", p.width() / 100 * 100, p.height() / 100 * 100)
+                        }
+                        None => format!("not understood: {:02x?}", &data[..data.len().min(4)]),
+                    },
+                    Ok(None) => "none".into(),
+                    Err(e) => e,
+                };
+                times.push(once.elapsed().as_secs_f32());
+                let end = w.path.rsplit('.').next().unwrap().to_lowercase();
+                *found.entry((end, answer)).or_insert(0) += 1;
+            }
+            println!("{} of {} photos: {found:#?}", times.len(), all.len());
+            println!("the first one: {:.2} s", times[0]);
+            times.sort_by(f32::total_cmp);
+            let (middle, worst) = (times[times.len() / 2], times[times.len() - 1]);
+            println!("middle {middle:.2} s, worst {worst:.2} s");
         }
     }
 

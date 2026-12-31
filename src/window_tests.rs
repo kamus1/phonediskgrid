@@ -7,7 +7,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::{
     app::App,
     camera,
-    phone::{Cable, Found, Installed, Job, Link, Order, What},
+    phone::{Cable, Found, Installed, Job, Link, Order, Plugged, What, Which},
     sort::{AppSize, Details, Media, from_cable},
     theme,
     tree::{Phone, example},
@@ -946,6 +946,75 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.run();
     h.get_by_label("Sort by files");
     shot(&mut h, "android-list-dark");
+}
+
+#[test]
+fn another_phone_is_chosen_in_the_settings() {
+    let one = |which: Which, name: &str| Plugged {
+        which,
+        name: name.into(),
+    };
+    let (iphone, android) = (Which::Iphone("one".into()), Which::Android("A1".into()));
+    for (theme, look) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
+        let (mut h, mut orders) = window(theme, NORMAL, None);
+        // Before anything is plugged in.
+        h.get_by_label("Settings").click();
+        h.run();
+        h.get_by_label("No phone is plugged in.");
+        h.key_press(Key::Escape);
+        h.run();
+        {
+            let mut status = h.state_mut().link.status();
+            status.phones = vec![
+                one(iphone.clone(), "Ana's iPhone"),
+                one(
+                    android.clone(),
+                    "POCO X3 NFC with a name that is much longer than the panel",
+                ),
+            ];
+            status.shown = Some(iphone.clone());
+            status.cable = Cable::Ready;
+        }
+        h.run();
+        assert!(matches!(orders.try_recv(), Ok(Order::Scan)));
+        while orders.try_recv().is_ok() {}
+        h.state_mut().show(scanned());
+        h.run();
+
+        // While something is being deleted, nothing happens with a click.
+        h.state_mut().link.status().job = Some(Job::Deleting("Game".into()));
+        h.run_steps(4);
+        h.get_by_label("Settings").click();
+        h.run_steps(8);
+        h.get_by_label("Another phone can be chosen when this ends.");
+        shot(&mut h, &format!("settings-busy-{look}"));
+        h.get_by_label_contains("POCO X3 NFC").click();
+        h.run_steps(8);
+        assert_eq!(h.state().link.status().shown, Some(iphone.clone()));
+        h.state_mut().link.status().job = None;
+        h.key_press(Key::Escape);
+        h.run();
+
+        // The scan of the other one does not have to end.
+        h.state_mut().link.status().job = Some(Job::Files { files: 1, bytes: 1 });
+        h.run_steps(4);
+        h.get_by_label("Settings").click();
+        h.run_steps(8);
+        shot(&mut h, &format!("settings-{look}"));
+        h.get_by_label_contains("POCO X3 NFC").click();
+        h.run_steps(8);
+        {
+            let status = h.state().link.status();
+            assert_eq!(status.shown, Some(android.clone()));
+            assert_eq!((&status.cable, &status.job), (&Cable::Searching, &None));
+        }
+        // The map of the other one is not there any more, and this one is scanned as soon as it can.
+        h.get_by_label("Connecting…");
+        assert!(orders.try_recv().is_err());
+        h.state_mut().link.status().cable = Cable::Ready;
+        h.run();
+        assert!(matches!(orders.try_recv(), Ok(Order::Scan)));
+    }
 }
 
 /// Run by hand: cargo test --release -- --ignored --nocapture speed

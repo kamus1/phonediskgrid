@@ -38,6 +38,11 @@ pub fn plugged() -> Vec<Place> {
         let debug = |i: &nusb::InterfaceInfo| (i.class(), i.subclass(), i.protocol()) == DEBUG;
         (files || phone.interfaces().any(debug)).then(|| Place {
             id: id(&phone),
+            who: match phone.serial_number() {
+                Some(serial) => serial.to_owned(),
+                None => format!("{} {:?}", phone.bus_id(), phone.port_chain()),
+            },
+            name: phone.product_string().unwrap_or("").trim().to_owned(),
             files,
         })
     };

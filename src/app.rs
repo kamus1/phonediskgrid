@@ -10,7 +10,7 @@ use eframe::egui::{
 use crate::{
     menu::Outside,
     mtp,
-    phone::{Cable, Doomed, Found, Job, Link, Order, What},
+    phone::{Cable, Doomed, Found, Job, Link, Order, Plugged, What, Which},
     pictures::Album,
     theme::{Palette, strong, text},
     tree::{Kind, Source, count_text, example, size_text},
@@ -24,8 +24,8 @@ pub struct App {
     pub link: Link,
     album: Rc<Album>,
     viewer: Option<Viewer>,
-    /// If this connection was already used to scan by itself.
-    welcomed: bool,
+    /// The phone that was already scanned by itself since it was plugged in.
+    welcomed: Option<Option<Which>>,
     /// The instructions to make a report.
     steps: bool,
     /// The window of the system to choose a file, while it is open.
@@ -43,6 +43,8 @@ enum Ask {
     Example,
     /// After confirming it.
     Delete(Doomed),
+    /// Another phone.
+    Phone(Which),
 }
 
 impl App {
@@ -51,7 +53,7 @@ impl App {
             album: Rc::new(Album::new(link.desk.clone())),
             link,
             viewer: None,
-            welcomed: false,
+            welcomed: None,
             steps: false,
             choosing: None,
             waiting: None,
@@ -79,11 +81,14 @@ impl App {
         }
         let (ready, busy) = {
             let s = self.link.status();
-            (s.cable == Cable::Ready, s.job.is_some())
+            let ready = (s.cable == Cable::Ready).then(|| s.shown.clone());
+            (ready, s.job.is_some())
         };
-        self.welcomed &= ready;
-        if ready && !busy && !self.welcomed && self.waiting.is_none() {
-            self.welcomed = true;
+        if self.welcomed != ready {
+            self.welcomed = None;
+        }
+        if ready.is_some() && !busy && self.welcomed.is_none() && self.waiting.is_none() {
+            self.welcomed = ready;
             // It does not take away what somebody is looking at.
             let real = |v: &Viewer| v.phone.source != Source::Example;
             if !self.viewer.as_ref().is_some_and(real) {
@@ -120,6 +125,16 @@ impl App {
             Ask::Report(found) => self.link.order(Order::Open(found)),
             Ask::Steps => self.steps = true,
             Ask::Delete(this) => self.link.order(Order::Delete(this)),
+            Ask::Phone(this) => {
+                let same = self.link.status().shown.as_ref() == Some(&this);
+                let source = self.viewer.as_ref().map(|v| v.phone.source);
+                if !self.link.choose(this) {
+                } else if !same {
+                    self.viewer = None;
+                } else if matches!(source, Some(Source::Report | Source::Example)) {
+                    self.link.order(Order::Scan);
+                }
+            }
             Ask::Example => self.viewer = Some(Viewer::new(example(1), self.album.clone(), None)),
             Ask::Choose if self.choosing.is_none() => {
                 let (send, receive) = mpsc::channel();
@@ -171,6 +186,12 @@ impl App {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let r = widgets::settings_button(ui, p);
+                let panel = egui::Popup::menu(&r)
+                    .gap(6.0)
+                    .align(egui::RectAlign::BOTTOM_END);
+                panel.show(|ui| ask = settings(ui, now, p));
+                r.on_hover_text("Settings");
                 widgets::theme_button(ui, p);
                 if self.viewer.is_none() {
                     return;
@@ -373,6 +394,10 @@ struct Now {
     error: Option<String>,
     reports: Vec<Found>,
     udid: String,
+    phones: Vec<Plugged>,
+    shown: Option<Which>,
+    /// If another phone can be chosen.
+    free: bool,
 }
 
 impl eframe::App for App {
@@ -388,6 +413,9 @@ impl eframe::App for App {
                 error: s.error.clone(),
                 reports: s.reports.clone().unwrap_or_default(),
                 udid: s.udid.clone(),
+                phones: s.phones.clone(),
+                shown: s.shown.clone(),
+                free: s.free(),
             }
         };
         self.album.receive(&ctx, now.cable == Cable::Ready);
@@ -429,11 +457,40 @@ impl eframe::App for App {
         self.album.ask();
         // Two clicks on the same thing would do the work twice.
         if let Some(ask) = ask
-            && (now.job.is_none() || matches!(ask, Ask::Steps))
+            && (now.job.is_none() || matches!(ask, Ask::Steps | Ask::Phone(_)))
         {
             self.answer(ask, &ctx);
         }
     }
+}
+
+/// What can be chosen for the whole program.
+fn settings(ui: &mut Ui, now: &Now, p: &Palette) -> Option<Ask> {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.set_width(300.0);
+    let muted = |words: &str| RichText::new(words).font(text(12.5)).color(p.muted);
+    let inside = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6));
+    inside.show(ui, |ui| {
+        ui.label(RichText::new("Settings").font(strong(15.0)));
+        ui.add_space(6.0);
+        ui.label(muted(match now.phones.len() {
+            0 => "No phone is plugged in.",
+            _ if !now.free => "Another phone can be chosen when this ends.",
+            _ => "Phone",
+        }));
+    });
+    let mut ask = None;
+    for phone in &now.phones {
+        let on = now.shown.as_ref() == Some(&phone.which);
+        let note = match phone.which {
+            Which::Iphone(_) => "iPhone",
+            Which::Android(_) => "Android",
+        };
+        if widgets::choice(ui, &phone.name, note, on, now.free, p).clicked() {
+            ask = Some(Ask::Phone(phone.which.clone()));
+        }
+    }
+    ask
 }
 
 fn state(cable: &Cable) -> (&'static str, String) {

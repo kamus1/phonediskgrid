@@ -15,7 +15,7 @@ use tokio::{
     time::sleep,
 };
 
-use super::{Cable, Hands, Job, Order, lock};
+use super::{Cable, Hands, Job, LOOK_EVERY, Order, Which, lock};
 use crate::{
     android::{NOT_NOW, scan},
     camera::Ask,
@@ -23,11 +23,6 @@ use crate::{
     pictures::decode,
 };
 
-const LOOK_EVERY: Duration = if cfg!(test) {
-    Duration::from_millis(5)
-} else {
-    super::LOOK_EVERY
-};
 /// Telling each file would take longer than reading it.
 const TELL_EVERY: Duration = Duration::from_millis(50);
 
@@ -77,7 +72,7 @@ impl<A: Ask + 'static> Line<A> {
     }
 }
 
-type Look = Arc<dyn Fn() -> Vec<Place> + Send + Sync>;
+pub type Look = Arc<dyn Fn() -> Vec<Place> + Send + Sync>;
 type Open<A> = Arc<dyn Fn(&str) -> Result<A, String> + Send + Sync>;
 
 /// How to find the phones, and the ones that are waiting for somebody to choose "File transfer" on them.
@@ -100,17 +95,25 @@ impl<A: Ask + 'static> Androids<A> {
         }
     }
 
-    async fn plugged(&self) -> Vec<Place> {
-        let look = self.look.clone();
-        let all = tokio::task::spawn_blocking(move || look());
-        all.await.unwrap_or_default()
+    pub fn look(&self) -> Look {
+        self.look.clone()
+    }
+
+    async fn there(&self, place: &Place) -> bool {
+        let same = |p: &Place| (&p.id, p.files) == (&place.id, place.files);
+        plugged(&self.look).await.iter().any(same)
     }
 
     /// A phone that shows its files, or what has to be done to see them. None if there is no phone.
-    async fn find(&mut self, hands: &Hands) -> Result<(Place, Line<A>), Option<Cable>> {
-        let places = self.plugged().await;
+    async fn find(
+        &mut self,
+        only: Option<&str>,
+        hands: &Hands,
+    ) -> Result<(Place, Line<A>), Option<Cable>> {
+        let mut places = plugged(&self.look).await;
         self.waiting
             .retain(|id, _| places.iter().any(|p| p.id == *id));
+        places.retain(|p| only.is_none_or(|only| p.id == only));
         let mut state = None;
         for place in places {
             if !place.files {
@@ -145,40 +148,64 @@ impl<A: Ask + 'static> Androids<A> {
     }
 }
 
+pub async fn plugged(look: &Look) -> Vec<Place> {
+    let look = look.clone();
+    let all = tokio::task::spawn_blocking(move || look());
+    all.await.unwrap_or_default()
+}
+
 impl Hands {
-    /// Looks for an Android phone once, and does what the window asks for until it is unplugged. If there is none,
-    /// the window says `alone`.
+    /// Looks for an Android phone once, and does what the window asks for until it is unplugged or another phone is
+    /// chosen. If there is none, the window says `alone`.
     pub async fn android<A: Ask + 'static>(
         &self,
         alone: Cable,
+        wanted: &Option<Which>,
+        only: Option<&str>,
         androids: &mut Androids<A>,
         orders: &mut UnboundedReceiver<Order>,
     ) {
-        match androids.find(self).await {
-            Ok((place, line)) => self.serve_android(&place, &line, androids, orders).await,
-            Err(state) => self.cable(state.unwrap_or(alone)),
+        match androids.find(only, self).await {
+            Ok((place, line)) => {
+                let this = Which::Android(place.who.clone());
+                if self.show(wanted, this.clone()) {
+                    self.serve_android(&place, &this, &line, androids, orders)
+                        .await;
+                }
+                // Somebody could come back to it.
+                if self.leaves(&this) {
+                    androids.waiting.insert(place.id, line);
+                }
+            }
+            Err(state) => {
+                let mut status = lock(&self.status);
+                // Another one was chosen while this one was being asked.
+                if status.wanted != *wanted {
+                    return;
+                }
+                if wanted.is_none() {
+                    status.shown = None;
+                }
+                drop(status);
+                self.cable(state.unwrap_or(alone));
+            }
         }
     }
 
     async fn serve_android<A: Ask + 'static>(
         &self,
         place: &Place,
+        this: &Which,
         line: &Line<A>,
         androids: &Androids<A>,
         orders: &mut UnboundedReceiver<Order>,
     ) {
         while orders.try_recv().is_ok() {}
-        {
-            // What can be deleted is of an iPhone, and this is none.
-            let mut status = lock(&self.status);
-            status.udid.clear();
-            status.reports = None;
-        }
-        self.cable(Cable::Ready);
+        self.ready(this);
         loop {
             let there = tokio::select! {
                 order = orders.recv() => match order {
-                    Some(order) => self.obey(order, place, line, androids).await,
+                    Some(order) => self.obey(order, place, this, line, androids).await,
                     None => return,
                 },
                 wanted = self.desk.next() => {
@@ -195,7 +222,8 @@ impl Hands {
                     }
                     there
                 }
-                () = sleep(LOOK_EVERY) => androids.plugged().await.contains(place),
+                () = self.left(this) => false,
+                () = sleep(LOOK_EVERY) => androids.there(place).await,
             };
             if !there {
                 return;
@@ -208,6 +236,7 @@ impl Hands {
         &self,
         order: Order,
         place: &Place,
+        this: &Which,
         line: &Line<A>,
         androids: &Androids<A>,
     ) -> bool {
@@ -219,17 +248,17 @@ impl Hands {
                 self.done(Err("Plug the iPhone in to open its report.".into()));
                 return true;
             }
-            Order::Delete(this) => {
+            Order::Delete(doomed) => {
                 self.done(Err(format!(
                     "{} was not deleted: this is not the iPhone that was read.",
-                    this.name
+                    doomed.name
                 )));
                 return true;
             }
         }
         self.job(Job::Files { files: 0, bytes: 0 });
-        let left = Arc::new(AtomicBool::new(false));
-        let (hands, stop) = (self.clone(), left.clone());
+        let over = Arc::new(AtomicBool::new(false));
+        let (hands, stop) = (self.clone(), over.clone());
         let read = line.ask(move |files| {
             let mut last = Instant::now();
             scan(files, |files, bytes| {
@@ -241,10 +270,11 @@ impl Hands {
                         }
                     });
                 }
+                !stop.load(Ordering::Relaxed)
             })
         });
         let gone = async {
-            while androids.plugged().await.contains(place) {
+            while androids.there(place).await {
                 sleep(LOOK_EVERY).await;
             }
         };
@@ -252,24 +282,34 @@ impl Hands {
             read = read => read,
             // It should have said so already, but nobody has to wait for a phone that is not there.
             () = gone => {
-                self.change(|_| left.store(true, Ordering::Relaxed));
-                self.done(Err(UNPLUGGED.into()));
+                self.change(|_| over.store(true, Ordering::Relaxed));
+                self.done_with(this, Err(UNPLUGGED.into()));
+                return false;
+            }
+            () = self.left(this) => {
+                self.change(|s| {
+                    over.store(true, Ordering::Relaxed);
+                    s.job = None;
+                });
                 return false;
             }
         };
         let e = match read {
             Ok(phone) => {
-                self.done(Ok(phone));
+                self.done_with(this, Ok(phone));
                 return true;
             }
             Err(e) => e,
         };
         let now = line.ask(Files::ready).await;
-        self.done(Err(match now {
-            Ok(true) => format!("Could not read the phone. Unlock it and try again. ({e})"),
-            Ok(false) => format!("Could not read the phone: {NOT_NOW}."),
-            Err(_) => UNPLUGGED.into(),
-        }));
+        self.done_with(
+            this,
+            Err(match now {
+                Ok(true) => format!("Could not read the phone. Unlock it and try again. ({e})"),
+                Ok(false) => format!("Could not read the phone: {NOT_NOW}."),
+                Err(_) => UNPLUGGED.into(),
+            }),
+        );
         now == Ok(true)
     }
 }
@@ -294,11 +334,30 @@ mod tests {
         /// If another program is using it.
         busy: Arc<AtomicBool>,
         phone: Phone,
+        /// The one of "3 15".
+        other: Phone,
     }
 
     fn place(files: bool) -> Place {
-        let id = "3 14".into();
-        Place { id, files }
+        Place {
+            id: "3 14".into(),
+            who: "A1".into(),
+            name: "Pixel 8".into(),
+            files,
+        }
+    }
+
+    fn other() -> Place {
+        Place {
+            id: "3 15".into(),
+            who: "B2".into(),
+            name: String::new(),
+            files: true,
+        }
+    }
+
+    fn android(who: &str) -> Which {
+        Which::Android(who.into())
     }
 
     impl Desk {
@@ -340,42 +399,41 @@ mod tests {
 
     /// Does `what` while the program looks for phones, without touching the ones of this computer.
     fn with_desk<F: Future>(what: impl FnOnce(Rc<Desk>) -> F) {
-        let (link, mut orders) = Link::idle();
+        let (link, orders) = Link::idle();
         let hands = Hands {
             status: link.status.clone(),
             results: link.send_result.clone(),
             redraw: Arc::new(|| {}),
             desk: link.desk.clone(),
+            bell: link.bell.clone(),
         };
         let desk = Rc::new(Desk {
             link,
             places: Arc::default(),
             busy: Arc::default(),
             phone: typical(),
+            other: Phone::new(&[("DCIM/Camera/only.jpg", 1_000_000)]),
         });
-        let (places, phone, busy) = (desk.places.clone(), desk.phone.clone(), desk.busy.clone());
-        let mut androids = Androids::new(
+        let (places, busy) = (desk.places.clone(), desk.busy.clone());
+        let (phone, other) = (desk.phone.clone(), desk.other.clone());
+        let androids = Androids::new(
             move || places.lock().unwrap().clone(),
             move |id| match busy.load(Ordering::Relaxed) {
                 true => Err("another program is using it".into()),
+                false if id == "3 14" => Ok(phone.clone()),
                 false => {
-                    assert_eq!(id, "3 14");
-                    Ok(phone.clone())
+                    assert_eq!(id, "3 15");
+                    Ok(other.clone())
                 }
             },
         );
         let mut runtime = tokio::runtime::Builder::new_current_thread();
         runtime.enable_all().build().unwrap().block_on(async {
-            let watch = async {
-                loop {
-                    hands
-                        .android(Cable::Unplugged, &mut androids, &mut orders)
-                        .await;
-                    sleep(LOOK_EVERY).await;
-                }
-            };
+            let look = androids.look();
+            let nobody = async || Ok(vec![]);
             tokio::select! {
-                () = watch => {}
+                () = hands.lookout(nobody, &look) => {}
+                () = hands.watch(nobody, androids, orders) => {}
                 _ = what(desk) => {}
             }
         });
@@ -493,9 +551,93 @@ mod tests {
             let charging = Place {
                 id: "1 1".into(),
                 files: false,
+                ..other()
             };
             desk.plug(&[charging, place(true)]);
             desk.until_cable(Cable::Ready).await;
+        });
+    }
+
+    #[test]
+    fn another_phone_can_be_chosen() {
+        with_desk(async |desk: Rc<Desk>| {
+            desk.plug(&[place(true), other()]);
+            desk.until_cable(Cable::Ready).await;
+            desk.until(|me| me.link.status().phones.len() == 2).await;
+            let phones = desk.link.status().phones.clone();
+            let names = phones.iter().map(|p| (&*p.name, p.which.clone()));
+            let all = [("Pixel 8", android("A1")), ("Android phone", android("B2"))];
+            assert!(names.eq(all));
+            assert_eq!(desk.link.status().shown, Some(android("A1")));
+            assert_eq!(desk.scan().await.unwrap().tree[0].files, 77);
+
+            assert!(desk.link.choose(android("B2")));
+            assert_eq!(desk.link.status().cable, Cable::Searching);
+            desk.until_cable(Cable::Ready).await;
+            assert_eq!(desk.link.status().shown, Some(android("B2")));
+            assert_eq!(desk.scan().await.unwrap().tree[0].files, 2);
+
+            // And back, to the same connection that was left open.
+            desk.busy.store(true, Ordering::Relaxed);
+            assert!(desk.link.choose(android("A1")));
+            desk.until_cable(Cable::Ready).await;
+            assert_eq!(desk.scan().await.unwrap().tree[0].files, 77);
+        });
+    }
+
+    #[test]
+    fn a_scan_is_left_halfway_for_another_phone() {
+        with_desk(async |desk: Rc<Desk>| {
+            desk.plug(&[place(true), other()]);
+            desk.until_cable(Cable::Ready).await;
+            desk.phone.change(|p| p.stuck = true);
+            desk.link.order(Order::Scan);
+            desk.until(|me| me.link.status().job.is_some()).await;
+            assert!(desk.link.choose(android("B2")));
+            desk.until_cable(Cable::Ready).await;
+            // The end of that scan is for nobody.
+            desk.phone.change(|p| p.stuck = false);
+            assert_eq!(desk.scan().await.unwrap().tree[0].files, 2);
+            sleep(Duration::from_millis(100)).await;
+            assert!(desk.link.result().is_none());
+            let status = desk.link.status();
+            assert_eq!((&status.job, &status.error), (&None, &None));
+        });
+    }
+
+    #[test]
+    fn what_is_being_deleted_is_not_left() {
+        with_desk(async |desk: Rc<Desk>| {
+            desk.plug(&[place(true), other()]);
+            desk.until_cable(Cable::Ready).await;
+            desk.link.status().job = Some(Job::Deleting("Game".into()));
+            assert!(!desk.link.choose(android("B2")));
+            assert_eq!(desk.link.status().shown, Some(android("A1")));
+            assert_eq!(desk.link.status().cable, Cable::Ready);
+        });
+    }
+
+    #[test]
+    fn it_waits_a_little_for_the_chosen_one() {
+        with_desk(async |desk: Rc<Desk>| {
+            desk.plug(&[other(), place(false)]);
+            desk.until_cable(Cable::Ready).await;
+            assert!(desk.link.choose(android("A1")));
+            desk.until_cable(Cable::Transfer).await;
+            // Somebody chooses "File transfer": it goes away, and comes back in another place.
+            desk.plug(&[other()]);
+            desk.until_cable(Cable::Unplugged).await;
+            sleep(super::super::PATIENCE / 4).await;
+            assert_eq!(desk.link.status().cable, Cable::Unplugged);
+            desk.plug(&[other(), place(true)]);
+            desk.until_cable(Cable::Ready).await;
+            assert_eq!(desk.link.status().shown, Some(android("A1")));
+
+            // This time it does not come back.
+            desk.plug(&[other()]);
+            desk.until_cable(Cable::Unplugged).await;
+            desk.until_cable(Cable::Ready).await;
+            assert_eq!(desk.link.status().shown, Some(android("B2")));
         });
     }
 }

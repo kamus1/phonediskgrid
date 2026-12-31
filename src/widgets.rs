@@ -172,6 +172,55 @@ pub fn menu_row(ui: &mut Ui, name: &str, note: &str, p: &Palette) -> Response {
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// One of a list where only one is on. It is grey while it cannot be chosen.
+pub fn choice(ui: &mut Ui, name: &str, note: &str, on: bool, free: bool, p: &Palette) -> Response {
+    let size = vec2(ui.available_width(), 34.0);
+    let sense = if free { Sense::click() } else { Sense::hover() };
+    let (rect, r) = ui.allocate_exact_size(size, sense);
+    r.widget_info(|| WidgetInfo::selected(Role::RadioButton, free, on, name));
+    if free && (r.hovered() || r.has_focus()) {
+        ui.painter().rect_filled(rect, 7, p.panel);
+    }
+    let ink = if free { p.ink } else { p.muted };
+    let dot = pos2(rect.left() + 17.0, rect.center().y);
+    if on {
+        ui.painter().circle_stroke(dot, 5.0, Stroke::new(4.0, ink));
+    } else {
+        ui.painter()
+            .circle_stroke(dot, 6.2, Stroke::new(1.5, p.muted));
+    }
+    let y = |tall: f32| rect.center().y - tall / 2.0;
+    let note = ui
+        .painter()
+        .layout_no_wrap(note.into(), text(12.5), p.muted);
+    let end = rect.right() - 10.0 - note.size().x;
+    let from = rect.left() + 34.0;
+    let words = elided(ui.painter(), name, text(13.5), end - 12.0 - from);
+    ui.painter()
+        .galley(pos2(from, y(words.size().y)), words, ink);
+    ui.painter()
+        .galley(pos2(end, y(note.size().y)), note, p.muted);
+    if free {
+        r.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        r
+    }
+}
+
+/// Three lines.
+pub fn settings_button(ui: &mut Ui, p: &Palette) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+    describe(&r, Role::Button, "Settings");
+    if r.hovered() || r.has_focus() {
+        ui.painter().rect_filled(rect, 8, p.panel);
+    }
+    for y in [-5.0, 0.0, 5.0] {
+        let line = [vec2(-7.5, y), vec2(7.5, y)].map(|d| rect.center() + d);
+        ui.painter().line_segment(line, Stroke::new(1.6, p.ink));
+    }
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// How far something is. Without knowing it, a piece that goes from side to side.
 pub fn progress(ui: &mut Ui, wide: f32, done: Option<f32>, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(wide, 6.0), Sense::hover());

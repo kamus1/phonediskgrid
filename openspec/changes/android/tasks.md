@@ -8,4 +8,10 @@
 - [x] Read a phone made up by the emulator of a virtual machine, on Linux and on Windows, also unplugged halfway
   - It says that it shows all of its files only with a number, not with words: now either of them is enough
   - It has no fast way and no pictures, so those two are still only tried with the made-up Android of the tests
-- [ ] By hand, with a real Android phone, on Linux and on Windows
+- [x] Read a real Android phone on Linux
+  - A Xiaomi with 32,448 files: 28 s in one go for each folder, 80 s file by file, and both ways say the same
+  - It gave the picture of 136 of 137 photos, in 0.3 s each
+- [x] A settings panel with the list of the phones that are plugged in, to choose one
+  - With a real iPhone and a real Android, changing takes less than 0.1 s, also in the middle of a scan
+- [ ] The same phone on Windows
+- [ ] By hand: look at the map of a real Android phone, and choose "File transfer" while the program waits for it

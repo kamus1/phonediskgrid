@@ -67,10 +67,26 @@ pub fn open(who: &Who) -> Result<Phone, String> {
     Err(problem)
 }
 
-/// The names that Windows gives to the phones and cameras that are plugged in.
-pub fn list() -> Result<Vec<String>, String> {
+/// The phones and cameras that are plugged in, if `these` says so: what Windows calls them, and their names for people.
+pub fn list(these: impl Fn(&str) -> bool) -> Result<Vec<(String, String)>, String> {
     let _com = Com::start();
-    devices().map_err(words)
+    let all = devices().map_err(words)?.into_iter();
+    let all = all.filter(|id| these(id)).map(|id| {
+        let name = name(&id).unwrap_or_default();
+        (id, name)
+    });
+    Ok(all.collect())
+}
+
+fn name(id: &str) -> windows::core::Result<String> {
+    let manager: IPortableDeviceManager = new(&PortableDeviceManager)?;
+    let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
+    let mut name = [0; 256];
+    let mut long = name.len() as u32;
+    let to = PWSTR(name.as_mut_ptr());
+    unsafe { manager.GetDeviceFriendlyName(PCWSTR(id.as_ptr()), to, &mut long)? };
+    let long = name.iter().position(|&c| c == 0).unwrap_or(0);
+    Ok(String::from_utf16_lossy(&name[..long]))
 }
 
 /// The one with that name.

@@ -148,15 +148,19 @@ impl Sorter {
     }
 }
 
-/// Reads all the files that the phone shows. Tells how many there are so far, and how much they take.
-pub fn scan<A: Ask>(files: &mut Files<A>, mut told: impl FnMut(u64, u64)) -> Result<Phone, String> {
+/// Reads all the files that the phone shows. Tells how many there are so far, and how much they take, until it hears
+/// that nobody wants them.
+pub fn scan<A: Ask>(
+    files: &mut Files<A>,
+    mut told: impl FnMut(u64, u64) -> bool,
+) -> Result<Phone, String> {
     files.forget();
     let stores = files.stores()?;
     if stores.is_empty() {
         return Err(NOT_NOW.into());
     }
     let mut sorter = Sorter::default();
-    let (mut many, mut bytes) = (0, 0);
+    let (mut many, mut bytes, mut go_on) = (0, 0, true);
     for store in &stores {
         let mut pending = vec![(TOP, store.name.clone())];
         // A phone that is confused could say that a folder is inside of itself.
@@ -176,8 +180,11 @@ pub fn scan<A: Ask>(files: &mut Files<A>, mut told: impl FnMut(u64, u64)) -> Res
                 if size > 0 {
                     sorter.put(&path, File { size, modified });
                 }
-                told(many, bytes);
+                go_on &= told(many, bytes);
             })?;
+            if !go_on {
+                return Err("nobody waits for it any more".into());
+            }
         }
     }
 
@@ -280,7 +287,7 @@ pub mod tests {
     }
 
     pub fn scanned(phone: &made_up::Phone) -> Phone {
-        scan(&mut Files::new(phone.clone()).unwrap(), |_, _| {}).unwrap()
+        scan(&mut Files::new(phone.clone()).unwrap(), |_, _| true).unwrap()
     }
 
     pub fn find(phone: &Phone, names: &[&str]) -> Id {
@@ -298,7 +305,10 @@ pub mod tests {
             let phone = typical();
             phone.change(|p| p.way = way);
             let mut last = (0, 0);
-            let told = |many, bytes| last = (many, bytes);
+            let told = |many, bytes| {
+                last = (many, bytes);
+                true
+            };
             let scanned = scan(&mut Files::new(phone).unwrap(), told).unwrap();
             assert_eq!(last.0, 77);
             assert_eq!(scanned.name, "Ana's phone");
@@ -417,13 +427,13 @@ pub mod tests {
             for left in [2, 5, all / 2, all - 1] {
                 let mut files = Files::new(phone.clone()).unwrap();
                 phone.change(|p| p.left = Some(left.min(all - 2)));
-                assert!(scan(&mut files, |_, _| {}).is_err(), "{way:?} {left}");
+                assert!(scan(&mut files, |_, _| true).is_err(), "{way:?} {left}");
                 phone.change(|p| p.left = None);
             }
         }
         let phone = typical();
         phone.change(|p| p.locked = true);
         let mut files = Files::new(phone).unwrap();
-        assert_eq!(scan(&mut files, |_, _| {}).err().unwrap(), NOT_NOW);
+        assert_eq!(scan(&mut files, |_, _| true).err().unwrap(), NOT_NOW);
     }
 }

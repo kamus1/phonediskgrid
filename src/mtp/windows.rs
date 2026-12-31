@@ -11,9 +11,22 @@ fn could_be(id: &str) -> bool {
 
 /// What could be an Android phone. While it only charges, it can be here or not.
 pub fn plugged() -> Vec<Place> {
-    let all = list().unwrap_or_default().into_iter();
-    let all = all.filter(|id| could_be(id));
-    all.map(|id| Place { id, files: true }).collect()
+    let all = list(could_be).unwrap_or_default().into_iter();
+    let place = |(id, name): (String, String)| Place {
+        who: String::new(),
+        id,
+        name: name.trim().to_owned(),
+        files: true,
+    };
+    let mut all: Vec<_> = all.map(place).collect();
+    // What Windows calls it changes with its mode, and the name does not. But two phones can have the same one.
+    let names: Vec<_> = all.iter().map(|p| p.name.clone()).collect();
+    for place in &mut all {
+        let alone = names.iter().filter(|n| **n == place.name).count() == 1;
+        let told = alone && !place.name.is_empty();
+        place.who = if told { &place.name } else { &place.id }.clone();
+    }
+    all
 }
 
 pub fn open(place: &str) -> Result<impl Ask + use<>, String> {

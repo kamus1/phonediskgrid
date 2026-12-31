@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use idevice::{
@@ -27,7 +27,10 @@ use idevice::{
 };
 use tokio::{
     io::AsyncReadExt,
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::{
+        Notify,
+        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    },
     task::JoinSet,
     time::{sleep, timeout},
 };
@@ -35,14 +38,27 @@ use tokio::{
 use crate::{
     camera,
     colors::{Colors, main_color},
-    models, mtp,
+    models,
+    mtp::{self, Place},
     pictures::{self, Desk, Wanted, still},
     report::{Reader, when},
     sort::{AppSize, Details, Media, from_cable, is_uuid, is_video, shown_name},
     tree::Phone,
 };
 
-const LOOK_EVERY: Duration = Duration::from_millis(1200);
+const LOOK_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_millis(1200)
+};
+/// A phone goes away for a moment when somebody chooses "File transfer" on it.
+const PATIENCE: Duration = if cfg!(test) {
+    Duration::from_millis(400)
+} else {
+    Duration::from_secs(10)
+};
+/// The name is only for the list.
+const NAME_WAIT: Duration = Duration::from_secs(2);
 /// iOS answers one request at a time on each connection, so several are opened.
 const CONNECTIONS: usize = 8;
 const CHUNK: usize = 1 << 20;
@@ -112,6 +128,20 @@ pub struct Found {
     pub date: chrono::DateTime<chrono::Local>,
 }
 
+/// One of the phones that are plugged in.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Which {
+    /// With its identifier.
+    Iphone(String),
+    Android(String),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Plugged {
+    pub which: Which,
+    pub name: String,
+}
+
 #[derive(Default)]
 pub struct Status {
     pub cable: Cable,
@@ -123,6 +153,20 @@ pub struct Status {
     pub udid: String,
     /// What is not on the iPhone any more, until the window knows.
     pub deleted: Option<Doomed>,
+    /// All that are plugged in.
+    pub phones: Vec<Plugged>,
+    /// The one that all the rest is about.
+    pub shown: Option<Which>,
+    /// The one that the person chose, if there was a choice.
+    wanted: Option<Which>,
+}
+
+impl Status {
+    /// If another phone can be chosen now. What is being deleted has to be known until the end.
+    pub fn free(&self) -> bool {
+        use Job::{Apps, Files, Looking};
+        matches!(self.job, None | Some(Apps | Files { .. } | Looking))
+    }
 }
 
 pub enum Order {
@@ -157,6 +201,8 @@ pub struct Link {
     send_result: mpsc::Sender<Phone>,
     /// Where the pictures are asked for and left.
     pub desk: Arc<Desk>,
+    /// Rings when another phone was chosen.
+    bell: Arc<Notify>,
 }
 
 pub type Redraw = Arc<dyn Fn() + Send + Sync>;
@@ -169,13 +215,21 @@ impl Link {
             results: me.send_result.clone(),
             redraw: Arc::new(redraw),
             desk: me.desk.clone(),
+            bell: me.bell.clone(),
         };
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build();
             match runtime {
-                Ok(r) => r.block_on(hands.watch(orders)),
+                Ok(r) => r.block_on(async {
+                    let androids = android::Androids::new(mtp::plugged, mtp::open);
+                    let look = androids.look();
+                    tokio::select! {
+                        () = hands.lookout(plugged, &look) => {}
+                        () = hands.watch(plugged, androids, orders) => {}
+                    }
+                }),
                 Err(e) => hands.cable(Cable::Failed(e.to_string())),
             }
         });
@@ -192,6 +246,7 @@ impl Link {
             results,
             send_result,
             desk: Arc::default(),
+            bell: Arc::default(),
         };
         (me, inbox)
     }
@@ -208,6 +263,29 @@ impl Link {
         self.results.try_recv().ok()
     }
 
+    /// From now on, everything is about that phone. False if it has to wait.
+    pub fn choose(&self, which: Which) -> bool {
+        let mut status = self.status();
+        if !status.free() {
+            return false;
+        }
+        if status.shown.as_ref() == Some(&which) {
+            status.wanted = Some(which);
+            return true;
+        }
+        status.wanted = Some(which.clone());
+        status.shown = Some(which);
+        status.cable = Cable::Searching;
+        status.job = None;
+        status.error = None;
+        status.reports = None;
+        status.udid.clear();
+        // With the status in hand, nobody can leave a map of the other one after this.
+        while self.results.try_recv().is_ok() {}
+        self.bell.notify_one();
+        true
+    }
+
     /// Opens a report that is on this computer, in another thread.
     pub fn open_file(&self, path: std::path::PathBuf, redraw: impl Fn() + Send + Sync + 'static) {
         let hands = Hands {
@@ -215,6 +293,7 @@ impl Link {
             results: self.send_result.clone(),
             redraw: Arc::new(redraw),
             desk: self.desk.clone(),
+            bell: self.bell.clone(),
         };
         // From now on, and not when the thread starts, so that nobody finds it idle in between.
         let mut status = self.status();
@@ -243,6 +322,31 @@ struct Hands {
     results: mpsc::Sender<Phone>,
     redraw: Redraw,
     desk: Arc<Desk>,
+    bell: Arc<Notify>,
+}
+
+/// Whose turn it is.
+#[derive(Debug)]
+enum Turn {
+    Iphone(UsbmuxdDevice),
+    /// Only that one, or the first that can be read.
+    Android(Option<String>),
+}
+
+/// None if the chosen phone is not there. An iPhone goes first when nobody has chosen.
+fn turn(wanted: Option<&Which>, iphones: &[UsbmuxdDevice], androids: &[Place]) -> Option<Turn> {
+    Some(match wanted {
+        Some(Which::Iphone(udid)) => {
+            Turn::Iphone(iphones.iter().find(|d| d.udid == *udid)?.clone())
+        }
+        Some(Which::Android(who)) => {
+            Turn::Android(Some(androids.iter().find(|p| p.who == *who)?.id.clone()))
+        }
+        None => match iphones.first() {
+            Some(d) => Turn::Iphone(d.clone()),
+            None => Turn::Android(None),
+        },
+    })
 }
 
 impl Hands {
@@ -275,6 +379,70 @@ impl Hands {
         });
     }
 
+    /// The same, if nobody has chosen another phone.
+    fn done_with(&self, this: &Which, result: Result<Phone, String>) {
+        self.change(|s| {
+            if s.wanted.as_ref().is_some_and(|w| w != this) {
+                return;
+            }
+            s.job = None;
+            s.error = match result {
+                Ok(phone) => {
+                    let _ = self.results.send(phone);
+                    None
+                }
+                Err(e) => Some(e),
+            };
+        });
+    }
+
+    /// The window can ask for things now, if nobody has chosen another phone.
+    fn ready(&self, this: &Which) {
+        self.change(|s| {
+            if s.wanted.as_ref().is_some_and(|w| w != this) {
+                return;
+            }
+            // What can be deleted, and the reports, are of an iPhone.
+            s.udid = match this {
+                Which::Iphone(udid) => udid.clone(),
+                Which::Android(_) => String::new(),
+            };
+            s.reports = None;
+            s.cable = Cable::Ready;
+        });
+    }
+
+    /// If somebody has chosen another phone, and this one can be left now.
+    fn leaves(&self, this: &Which) -> bool {
+        let status = lock(&self.status);
+        status.free() && status.wanted.as_ref().is_some_and(|w| w != this)
+    }
+
+    /// Until it is time to leave this phone.
+    async fn left(&self, this: &Which) {
+        while !self.leaves(this) {
+            self.pause().await;
+        }
+    }
+
+    /// Before looking again. It is shorter if somebody chooses another phone.
+    async fn pause(&self) {
+        tokio::select! {
+            () = sleep(LOOK_EVERY) => {}
+            () = self.bell.notified() => {}
+        }
+    }
+
+    /// From now on everything is about this phone. False if somebody has just chosen another one.
+    fn show(&self, wanted: &Option<Which>, this: Which) -> bool {
+        let mut status = lock(&self.status);
+        if status.wanted != *wanted {
+            return false;
+        }
+        status.shown = Some(this);
+        true
+    }
+
     /// Does the work while it tells how much has been read.
     fn reading<T: Send>(
         &self,
@@ -296,14 +464,89 @@ impl Hands {
         })
     }
 
-    async fn watch(self, mut orders: UnboundedReceiver<Order>) {
+    /// Keeps the list of the phones that are plugged in.
+    async fn lookout(&self, iphones: impl AsyncFn() -> Iphones, androids: &android::Look) {
+        let mut names = HashMap::new();
+        loop {
+            let mut phones = vec![];
+            for d in iphones().await.unwrap_or_default() {
+                if !names.contains_key(&d.udid)
+                    && let Ok(Ok(name)) = timeout(NAME_WAIT, iphone_name(&d)).await
+                {
+                    names.insert(d.udid.clone(), name);
+                }
+                phones.push(Plugged {
+                    name: names.get(&d.udid).cloned().unwrap_or("iPhone".into()),
+                    which: Which::Iphone(d.udid),
+                });
+            }
+            for place in android::plugged(androids).await {
+                phones.push(Plugged {
+                    name: match place.name.as_str() {
+                        "" => "Android phone".into(),
+                        _ => place.name,
+                    },
+                    which: Which::Android(place.who),
+                });
+            }
+            if lock(&self.status).phones != phones {
+                self.change(|s| s.phones = phones);
+            }
+            sleep(LOOK_EVERY).await;
+        }
+    }
+
+    async fn watch<A: camera::Ask + 'static>(
+        &self,
+        iphones: impl AsyncFn() -> Iphones,
+        mut androids: android::Androids<A>,
+        mut orders: UnboundedReceiver<Order>,
+    ) {
         // An iPhone that said no is not asked again until it is plugged in again.
         let mut refused = None;
-        let mut androids = android::Androids::new(mtp::plugged, mtp::open);
+        // Since when the chosen phone is not there.
+        let mut away: Option<Instant> = None;
         loop {
-            match plugged().await {
-                Err(_) => {
-                    refused = None;
+            // What was asked for before this phone was ready is old by now.
+            while orders.try_recv().is_ok() {}
+            let mut wanted = lock(&self.status).wanted.clone();
+            let all = iphones().await;
+            let places = android::plugged(&androids.look()).await;
+            let here = all.as_deref().unwrap_or_default();
+            if !here.iter().any(|d| refused == Some(d.device_id)) {
+                refused = None;
+            }
+            let turn = match turn(wanted.as_ref(), here, &places) {
+                Some(turn) => turn,
+                None if away.get_or_insert_with(Instant::now).elapsed() < PATIENCE => {
+                    self.cable(Cable::Unplugged);
+                    self.pause().await;
+                    continue;
+                }
+                None => {
+                    // It does not come back: as if nobody had chosen.
+                    let mut status = lock(&self.status);
+                    if status.wanted != wanted {
+                        continue;
+                    }
+                    (status.wanted, status.shown, wanted) = (None, None, None);
+                    drop(status);
+                    match turn(None, here, &places) {
+                        Some(turn) => turn,
+                        None => continue,
+                    }
+                }
+            };
+            away = None;
+            match turn {
+                Turn::Iphone(d) => {
+                    let this = Which::Iphone(d.udid.clone());
+                    if !self.show(&wanted, this.clone()) {
+                        continue;
+                    }
+                    self.iphone(&d, &this, &mut refused, &mut orders).await;
+                }
+                Turn::Android(only) => {
                     // On Linux, usbmuxd only runs while an iPhone is plugged in: if it is
                     // installed, what is missing is the cable.
                     let folders = ["/usr/bin", "/usr/sbin", "/usr/local/sbin", "/sbin"];
@@ -311,35 +554,46 @@ impl Hands {
                         && folders
                             .iter()
                             .any(|f| std::path::Path::new(f).join("usbmuxd").exists());
-                    let alone = if installed {
+                    let alone = if all.is_ok() || installed {
                         Cable::Unplugged
                     } else {
                         Cable::NoService
                     };
-                    self.android(alone, &mut androids, &mut orders).await;
-                }
-                Ok(None) => {
-                    refused = None;
-                    self.android(Cable::Unplugged, &mut androids, &mut orders)
+                    let only = only.as_deref();
+                    self.android(alone, &wanted, only, &mut androids, &mut orders)
                         .await;
                 }
-                Ok(Some(d)) if refused == Some(d.device_id) => {}
-                Ok(Some(d)) => match self.connect(&d).await {
-                    Ok(provider) => self.serve(&d, &provider, &mut orders).await,
-                    Err(IdeviceError::PasswordProtected | IdeviceError::DeviceLocked) => {
-                        self.cable(Cable::Locked);
-                    }
-                    Err(IdeviceError::PairingDialogResponsePending) => self.cable(Cable::Trust),
-                    Err(IdeviceError::UserDeniedPairing) => {
-                        refused = Some(d.device_id);
-                        self.cable(Cable::Denied);
-                    }
-                    Err(e) => self.cable(Cable::Failed(explain(&e))),
-                },
             }
-            // What was asked for before this iPhone was ready is old by now.
-            while orders.try_recv().is_ok() {}
-            sleep(LOOK_EVERY).await;
+            // Whoever has just chosen another phone does not have to wait.
+            if lock(&self.status).wanted == wanted {
+                self.pause().await;
+            }
+        }
+    }
+
+    async fn iphone(
+        &self,
+        d: &UsbmuxdDevice,
+        this: &Which,
+        refused: &mut Option<u32>,
+        orders: &mut UnboundedReceiver<Order>,
+    ) {
+        if *refused == Some(d.device_id) {
+            self.cable(Cable::Denied);
+            return;
+        }
+        match self.connect(d, this).await {
+            Ok(provider) => self.serve(d, this, &provider, orders).await,
+            Err(_) if self.leaves(this) => {}
+            Err(IdeviceError::PasswordProtected | IdeviceError::DeviceLocked) => {
+                self.cable(Cable::Locked);
+            }
+            Err(IdeviceError::PairingDialogResponsePending) => self.cable(Cable::Trust),
+            Err(IdeviceError::UserDeniedPairing) => {
+                *refused = Some(d.device_id);
+                self.cable(Cable::Denied);
+            }
+            Err(e) => self.cable(Cable::Failed(explain(&e))),
         }
     }
 
@@ -354,7 +608,11 @@ impl Hands {
     }
 
     /// Opens a session, asking for permission if this computer does not have it.
-    async fn connect(&self, d: &UsbmuxdDevice) -> Result<UsbmuxdProvider, IdeviceError> {
+    async fn connect(
+        &self,
+        d: &UsbmuxdDevice,
+        this: &Which,
+    ) -> Result<UsbmuxdProvider, IdeviceError> {
         self.connecting();
         let address = UsbmuxdAddr::from_env_var()?;
         let provider = d.to_provider(address.clone(), "phonediskgrid");
@@ -375,7 +633,7 @@ impl Hands {
             () = async {
                 sleep(Duration::from_millis(1500)).await;
                 self.cable(Cable::Trust);
-                self.until_unplugged(d).await;
+                self.until_over(d, this).await;
             } => return Err(IdeviceError::DeviceNotFound),
         };
         let mut service = patiently!(address.connect(0))?;
@@ -383,12 +641,13 @@ impl Hands {
         Ok(provider)
     }
 
-    async fn until_unplugged(&self, d: &UsbmuxdDevice) {
+    /// Until it is unplugged, or another phone is chosen.
+    async fn until_over(&self, d: &UsbmuxdDevice, this: &Which) {
         let mut silent = false;
-        loop {
-            sleep(LOOK_EVERY).await;
+        while !self.leaves(this) {
+            self.pause().await;
             match plugged().await {
-                Ok(Some(now)) if now.device_id == d.device_id => silent = false,
+                Ok(all) if all.iter().any(|now| now.device_id == d.device_id) => silent = false,
                 // Once without an answer can be bad luck; twice, there is nobody.
                 Err(_) if !silent => silent = true,
                 _ => return,
@@ -396,16 +655,16 @@ impl Hands {
         }
     }
 
-    /// Does what the window asks for, until the iPhone is unplugged.
+    /// Does what the window asks for, until the iPhone is unplugged or another phone is chosen.
     async fn serve(
         &self,
         d: &UsbmuxdDevice,
+        this: &Which,
         provider: &UsbmuxdProvider,
         orders: &mut UnboundedReceiver<Order>,
     ) {
         while orders.try_recv().is_ok() {}
-        lock(&self.status).udid.clone_from(&provider.udid);
-        self.cable(Cable::Ready);
+        self.ready(this);
         // On its own, so that a scan does not make it wait. It ends when the iPhone is unplugged.
         let mut pictures = JoinSet::new();
         pictures.spawn(pictures::serve(
@@ -414,7 +673,7 @@ impl Hands {
             self.redraw.clone(),
         ));
         let known = Arc::default();
-        let gone = self.until_unplugged(d);
+        let gone = self.until_over(d, this);
         tokio::pin!(gone);
         loop {
             let order = tokio::select! {
@@ -427,9 +686,15 @@ impl Hands {
                 Order::Delete(this) => Some(this.name.clone()),
                 _ => None,
             };
+            if let Some(name) = &doomed {
+                // From here until the end, no other phone can be chosen.
+                self.job(Job::Deleting(name.clone()));
+            }
             let result = tokio::select! {
                 () = &mut gone => {
-                    if let Some(name) = &doomed {
+                    if self.leaves(this) {
+                        // Nobody waits for it any more.
+                    } else if let Some(name) = &doomed {
                         self.done(Err(format!(
                             "The iPhone was unplugged before saying if {name} was deleted. \
                              Plug it in and scan again to know."
@@ -455,16 +720,19 @@ impl Hands {
                 Ok(None) => self.change(|s| s.job = None),
                 // Nobody asked to look for reports: if it fails, there is nothing to tell.
                 Err(_) if look => self.change(|s| s.job = None),
-                Ok(Some(phone)) => self.done(phone),
+                Ok(Some(phone)) => self.done_with(this, phone),
                 Err(e) if doomed.is_some() => self.done(Err(format!(
                     "The iPhone did not say if {} was deleted. Scan again to know. ({})",
                     doomed.unwrap_or_default(),
                     explain(&e)
                 ))),
-                Err(e) => self.done(Err(format!(
-                    "Could not read the iPhone. Check the cable, unlock it and try again. ({})",
-                    explain(&e)
-                ))),
+                Err(e) => self.done_with(
+                    this,
+                    Err(format!(
+                        "Could not read the iPhone. Check the cable, unlock it and try again. ({})",
+                        explain(&e)
+                    )),
+                ),
             }
         }
         self.change(|s| {
@@ -665,14 +933,26 @@ pub async fn open<S: IdeviceService>(provider: &UsbmuxdProvider) -> Result<S, Id
     patiently!(S::connect(provider))
 }
 
-/// The first iPhone plugged in with a cable. It fails if nothing in the computer talks to iPhones.
-async fn plugged() -> Result<Option<UsbmuxdDevice>, IdeviceError> {
+type Iphones = Result<Vec<UsbmuxdDevice>, IdeviceError>;
+
+/// The iPhones that are plugged in with a cable. It fails if nothing in the computer talks to iPhones.
+async fn plugged() -> Iphones {
     let address = UsbmuxdAddr::from_env_var()?;
     let mut service = patiently!(address.connect(0))?;
     let devices = service.get_devices().await?;
     Ok(devices
         .into_iter()
-        .find(|d| d.connection_type == Connection::Usb))
+        .filter(|d| d.connection_type == Connection::Usb)
+        .collect())
+}
+
+/// It says it also before somebody taps "Trust" on it.
+async fn iphone_name(d: &UsbmuxdDevice) -> Result<String, IdeviceError> {
+    let provider = d.to_provider(UsbmuxdAddr::from_env_var()?, "phonediskgrid");
+    let mut lockdown = open::<LockdownClient>(&provider).await?;
+    let name = lockdown.get_value(Some("DeviceName"), None).await?;
+    name.into_string()
+        .ok_or_else(|| IdeviceError::UnexpectedResponse("a name that is not words".into()))
 }
 
 fn explain(e: &IdeviceError) -> String {
@@ -1159,6 +1439,45 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_phone_goes_first() {
+        let iphone = |udid: &str| UsbmuxdDevice {
+            connection_type: Connection::Usb,
+            udid: udid.into(),
+            device_id: 1,
+        };
+        let android = |id: &str, who: &str| Place {
+            id: id.into(),
+            who: who.into(),
+            name: String::new(),
+            files: true,
+        };
+        let whose = |wanted: Option<Which>, iphones: &[&str], androids: &[Place]| {
+            let iphones: Vec<_> = iphones.iter().map(|u| iphone(u)).collect();
+            match turn(wanted.as_ref(), &iphones, androids) {
+                Some(Turn::Iphone(d)) => d.udid,
+                Some(Turn::Android(only)) => only.unwrap_or("any".into()),
+                None => "nobody".into(),
+            }
+        };
+        let two = [android("1", "A"), android("2", "B")];
+        let chosen = |who: &str| Some(Which::Android(who.into()));
+        assert_eq!(whose(None, &["one", "two"], &two), "one");
+        assert_eq!(whose(None, &[], &two), "any");
+        assert_eq!(whose(chosen("B"), &["one"], &two), "2");
+        assert_eq!(
+            whose(Some(Which::Iphone("two".into())), &["one", "two"], &two),
+            "two"
+        );
+        // It is not there.
+        assert_eq!(whose(chosen("C"), &["one"], &two), "nobody");
+        assert_eq!(whose(chosen("C"), &["one"], &[]), "nobody");
+        assert_eq!(
+            whose(Some(Which::Iphone("two".into())), &["one"], &two),
+            "nobody"
+        );
+    }
+
+    #[test]
     fn names_of_apps_and_of_their_folders() {
         let uuid = |c: &str| format!("{}-1111-2222-3333-444444444444", c.repeat(8));
         let groups = app(&[("group.x", format!("/x/{}", uuid("c")).into())]);
@@ -1239,7 +1558,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn real_camera() {
-        let d = plugged().await.unwrap().unwrap();
+        let d = plugged().await.unwrap().remove(0);
         let provider = d.to_provider(UsbmuxdAddr::from_env_var().unwrap(), "phonediskgrid");
         let mut afc = open::<AfcClient>(&provider).await.unwrap();
         let this = who(&provider).await.unwrap();
@@ -1284,6 +1603,61 @@ mod tests {
         println!("middle {middle:.1} s, worst {worst:.1} s");
     }
 
+    /// With two phones: cargo test -- --ignored --nocapture real_change
+    #[test]
+    #[ignore]
+    fn real_change() {
+        let link = Link::start(|| {});
+        let start = Instant::now();
+        let until = |what: &dyn Fn(&Status) -> bool| {
+            let since = Instant::now();
+            while !what(&link.status()) {
+                let status = link.status();
+                assert!(
+                    since.elapsed().as_secs() < 60,
+                    "{:?} {:?}",
+                    status.cable,
+                    status.job
+                );
+                drop(status);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            since.elapsed()
+        };
+        let ready = |which: &Which| {
+            let there = |s: &Status| s.cable == Cable::Ready && s.shown.as_ref() == Some(which);
+            until(&there)
+        };
+        until(&|s| s.phones.len() == 2 && s.phones.iter().all(|p| p.name != "iPhone"));
+        let phones = link.status().phones.clone();
+        println!("{:.1?}: the list has {}", start.elapsed(), phones.len());
+        // The first ones are left halfway.
+        for (turn, phone) in phones.iter().rev().cycle().take(6).enumerate() {
+            let which = &phone.which;
+            let kind = match which {
+                Which::Iphone(_) => "iPhone",
+                Which::Android(_) => "Android",
+            };
+            assert!(link.choose(which.clone()));
+            let time = ready(which);
+            assert!(link.result().is_none());
+            link.order(Order::Scan);
+            until(&|s| matches!(s.job, Some(Job::Files { files: 100.., .. })));
+            if turn < 4 {
+                println!("{kind}: ready in {time:.1?}, left halfway");
+                continue;
+            }
+            until(&|s| s.job.is_none());
+            assert_eq!(link.status().error, None);
+            let read = link.result().unwrap();
+            let files = read.tree[crate::tree::ROOT].files;
+            println!(
+                "{kind}: ready in {time:.1?}, {files} in the map, from {:?}",
+                read.source
+            );
+        }
+    }
+
     /// With an iPhone: cargo test --release -- --ignored --nocapture real_pictures
     #[test]
     #[ignore]
@@ -1311,7 +1685,7 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let device = plugged().await.unwrap().unwrap();
+            let device = plugged().await.unwrap().remove(0);
             let provider = device.to_provider(UsbmuxdAddr::from_env_var().unwrap(), "test");
             let mut afc = open::<AfcClient>(&provider).await.unwrap();
             let mut counts = [[0; 2]; 2];
