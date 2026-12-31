@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use hashbrown::HashMap as Kids;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::tree::{Kind, Notice, Phone, Source, Tree};
+use crate::{
+    colors::Colors,
+    tree::{Kind, Notice, Phone, Source, Tree},
+};
 
 /// Smaller files are added up together, to avoid keeping millions of them.
 const SMALL: u64 = 65536;
@@ -80,11 +83,13 @@ pub struct Sorter {
     apps: Branch,
     system: Branch,
     ios: Branch,
+    cloud: Branch,
     other: Branch,
     /// App folders are named with a UUID: they get the name of the app at the end.
     folders: HashMap<String, Branch>,
     /// UUID of a folder -> name of its app, when the cable gave it.
     pub known: HashMap<String, String>,
+    pub colors: Colors,
     /// UUID of a folder -> name of the .app inside.
     programs: HashMap<String, String>,
     hints: HashMap<String, Vec<(String, u8)>>,
@@ -119,6 +124,7 @@ impl Sorter {
             Kind::Apps => &mut self.apps,
             Kind::System => &mut self.system,
             Kind::Ios => &mut self.ios,
+            Kind::Cloud => &mut self.cloud,
             Kind::Other | Kind::Rest => &mut self.other,
         }
     }
@@ -151,7 +157,7 @@ impl Sorter {
     }
 
     pub fn app(&mut self, a: &AppSize) {
-        let name = apple_app(&a.id).unwrap_or(&a.name);
+        let name = shown_name(&a.id, &a.name);
         for (part, size) in [("App", a.app), ("Documents and data", a.data)] {
             if size > 0 {
                 self.apps.add(&[name, part], size);
@@ -210,6 +216,12 @@ impl Sorter {
                 }
                 ("Library", "SMS") => {
                     return (Place::Group(Kind::Apps), named("Messages", &p[5..]));
+                }
+                // The folder of iCloud Drive itself, and one for each app that keeps files in it.
+                ("Library", "Mobile Documents") => {
+                    let own = at(5) == "com~apple~CloudDocs";
+                    let parts = p.get(if own { 6.. } else { 5.. }).unwrap_or_default();
+                    return (Place::Group(Kind::Cloud), parts.to_vec());
                 }
                 ("Library", "Mail") => return (Place::Group(Kind::Apps), named("Mail", &p[5..])),
                 _ => {}
@@ -273,13 +285,42 @@ impl Sorter {
         }
     }
 
-    fn name_folders(&mut self) {
-        let programs: Vec<&str> = {
-            let mut names: Vec<_> = self.programs.values().map(String::as_str).collect();
-            names.sort_unstable();
-            names.dedup();
-            names
+    /// The names of the apps that were seen, without repeating.
+    fn seen(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.programs.values().cloned().collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// In iCloud Drive, the folder of an app is named after its identifier: iCloud~com~company~app.
+    fn name_cloud(&mut self) {
+        let seen = self.seen();
+        let seen: Vec<_> = seen.iter().map(String::as_str).collect();
+        let folders: Vec<_> = {
+            let kids = self.cloud.kids.extract_if(|name, _| name.contains('~'));
+            kids.collect()
         };
+        for (folder, branch) in folders {
+            let team = |s: &str| {
+                s.len() == 10
+                    && s.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            };
+            let id = match folder.split_once('~') {
+                Some((first, id)) if first == "iCloud" || team(first) => id,
+                _ => &folder,
+            };
+            let id = id.replace('~', ".");
+            let name = apple_app(&id).or_else(|| closest(&id, &seen));
+            let name = name.unwrap_or(&id).to_owned();
+            self.cloud.kids.entry(name).or_default().merge(branch);
+        }
+    }
+
+    fn name_folders(&mut self) {
+        let programs = self.seen();
+        let programs: Vec<_> = programs.iter().map(String::as_str).collect();
         for (uuid, branch) in std::mem::take(&mut self.folders) {
             let known = self.known.get(&uuid.to_uppercase()).cloned();
             let name = known.or_else(|| self.programs.get(&uuid).cloned());
@@ -343,6 +384,7 @@ impl Sorter {
                 _ => self.put(&copy.path, copy.size),
             }
         }
+        self.name_cloud();
         self.name_folders();
         self.split_live_photos();
 
@@ -365,6 +407,7 @@ impl Sorter {
             ("Apps", Kind::Apps, self.apps),
             ("System Data", Kind::System, self.system),
             ("iOS", Kind::Ios, self.ios),
+            ("iCloud Drive", Kind::Cloud, self.cloud),
             ("Other files", Kind::Other, self.other),
         ];
         let seen: u64 = groups.iter().map(|g| g.2.size).sum();
@@ -392,14 +435,22 @@ impl Sorter {
             used: used.max(seen),
             source,
             notices,
-            tree: Tree::new(groups),
+            tree: Tree::new(groups, &self.colors),
         }
     }
 }
 
 /// The scan over the cable.
-pub fn from_cable(about: Details, files: &[(String, u64, u64)], apps: &[AppSize]) -> Phone {
-    let mut s = Sorter::default();
+pub fn from_cable(
+    about: Details,
+    files: &[(String, u64, u64)],
+    apps: &[AppSize],
+    colors: Colors,
+) -> Phone {
+    let mut s = Sorter {
+        colors,
+        ..Default::default()
+    };
     for (path, size, exact) in files {
         s.media(path, *size, *exact);
     }
@@ -434,6 +485,11 @@ fn with_name<'a>(parts: &[&'a str]) -> Vec<&'a str> {
         };
     }
     parts
+}
+
+/// How the program calls an app.
+pub fn shown_name<'a>(id: &str, name: &'a str) -> &'a str {
+    apple_app(id).unwrap_or(name)
 }
 
 fn apple_app(id: &str) -> Option<&'static str> {
@@ -549,7 +605,7 @@ mod tests {
             ("/Books/b.pdf".into(), G / 10, G / 10),
         ];
         let apps = [app("x.y", "Game", G, G / 2), app("z", "Nothing", 0, 0)];
-        let r = from_cable(about, &files, &apps);
+        let r = from_cable(about, &files, &apps, Colors::new());
         assert_eq!(r.tree[0].size, 6 * G);
         let rest = find(&r.tree, &["iOS and System Data"]).unwrap();
         assert_eq!(rest.size, 6 * G - 26 * G / 10);
@@ -573,13 +629,63 @@ mod tests {
             (copy("x/2.mov"), 8 * G, 7_999_999_999),
             (copy("y/3.heic"), G, 998),
         ];
-        let r = from_cable(about, &files, &[]);
+        let r = from_cable(about, &files, &[], Colors::new());
         // One copy per original is left out, and only with the exact size.
         assert_eq!(find(&r.tree, &["Photos and videos"]).unwrap().size, 18 * G);
         assert_eq!(r.notices, [Notice::Copies { size: 8 * G }]);
         assert_eq!(find(&r.tree, &["iOS"]).unwrap().size, 8 * G);
         let rest = find(&r.tree, &["System Data and others"]).unwrap();
         assert_eq!(rest.size, (80 - 18 - 8) * G);
+    }
+
+    #[test]
+    fn icloud_drive_goes_apart_with_the_names_of_the_apps() {
+        let mut s = Sorter::default();
+        let uuid = "BBBBBBBB-1111-2222-3333-444444444444";
+        let program = format!("/private/var/containers/Bundle/Application/{uuid}/Notability.app/x");
+        s.file(&program, G, G);
+        let drive = "/private/var/mobile/Library/Mobile Documents";
+        for (path, size) in [
+            ("com~apple~CloudDocs/Work/plan.pdf", 2 * G),
+            ("com~apple~CloudDocs/only-in-icloud.mov", 0),
+            ("iCloud~com~gingerlabs~Notability/a.note", G),
+            ("57T9237FN3~net~example~Unknown/copy.db", G),
+        ] {
+            s.file(&format!("{drive}/{path}"), size, 9);
+        }
+        s.file("/private/var/mobile/Library/Health/db", G, G);
+        let r = s.finish(Details::default(), 0, "No detail", Source::Report);
+        let size = |path: &[&str]| find(&r.tree, path).map(|n| n.size);
+        assert_eq!(size(&["iCloud Drive"]), Some(4 * G));
+        assert_eq!(size(&["iCloud Drive", "Work", "plan.pdf"]), Some(2 * G));
+        assert_eq!(size(&["iCloud Drive", "only-in-icloud.mov"]), None);
+        assert_eq!(size(&["iCloud Drive", "Notability"]), Some(G));
+        assert_eq!(size(&["iCloud Drive", "net.example.Unknown"]), Some(G));
+        assert_eq!(size(&["System Data"]), Some(G));
+    }
+
+    #[test]
+    fn an_app_and_all_inside_share_the_colour_of_its_icon() {
+        use crate::{colors::Tint, tree::ROOT};
+        let green = [37, 211, 102];
+        let apps = [app("x", "Green", G, 2 * G), app("y", "Other", G, 0)];
+        let files = [("/DCIM/100APPLE/A.MOV".into(), G, G)];
+        let colors = Colors::from([("Green".into(), green)]);
+        let about = Details {
+            total: 9 * G,
+            ..Default::default()
+        };
+        let t = from_cable(about, &files, &apps, colors).tree;
+        let child = |id, name: &str| {
+            let found = t[id].children.iter().find(|&&c| t[c].name == name);
+            *found.unwrap()
+        };
+        let all = child(ROOT, "Apps");
+        let inside = child(child(all, "Green"), "App");
+        assert_eq!(t.tint(all), None);
+        assert_eq!(t.tint(inside), Some(Tint::new(green)));
+        assert_eq!(t.tint(child(all, "Other")), Some(Tint::of_name("Other")));
+        assert_eq!(t.tint(child(ROOT, "Photos and videos")), None);
     }
 
     #[test]

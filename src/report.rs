@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    colors::Colors,
     sort::{Details, Sorter},
     tree::{Phone, Source},
 };
@@ -47,9 +48,10 @@ pub struct Reader {
 
 impl Reader {
     /// `known` has the name of the app of each folder, when the cable gave it.
-    pub fn new(known: HashMap<String, String>) -> Self {
+    pub fn new(known: HashMap<String, String>, colors: Colors) -> Self {
         let mut sorter = Sorter::default();
         sorter.known = known;
+        sorter.colors = colors;
         Self {
             sorter,
             totals: Totals::default(),
@@ -201,7 +203,7 @@ impl Reader {
 
 /// Opens a report from the disk: a file, or the folder that comes out of unpacking it.
 pub fn open(path: &Path, count: &AtomicU64) -> Result<Phone, String> {
-    let mut reader = Reader::new(HashMap::new());
+    let mut reader = Reader::new(HashMap::new(), Colors::new());
     let mut pending = vec![path.to_owned()];
     while let Some(path) = pending.pop() {
         let failed = |e: std::io::Error| format!("{} could not be read: {e}", path.display());
@@ -306,7 +308,7 @@ mod tests {
     }
 
     fn read(name: &str, data: &[u8]) -> Result<Phone, String> {
-        let mut r = Reader::new(HashMap::new());
+        let mut r = Reader::new(HashMap::new(), Colors::new());
         r.read(name, &mut &data[..])?;
         r.finish(Details::default())
     }
@@ -358,7 +360,7 @@ mod tests {
     #[test]
     fn names_from_the_cable_win_over_the_guess() {
         let known = [U1, U2, U3].map(|u| (u.to_owned(), "WhatsApp Msg".to_owned()));
-        let mut r = Reader::new(known.into());
+        let mut r = Reader::new(known.into(), Colors::new());
         r.read("a.fslisting", &mut &listing(9)[..]).unwrap();
         let r = r.finish(Details::default()).unwrap();
         assert_eq!(size(&r, &["Apps", "WhatsApp Msg"]), 701 * MB + 100);

@@ -7,7 +7,7 @@ use eframe::egui::{
     Visuals, vec2,
 };
 
-use crate::tree::Kind;
+use crate::tree::{Id, Kind, Tree};
 
 pub struct Palette {
     pub surface: Color32,
@@ -17,7 +17,8 @@ pub struct Palette {
     pub muted: Color32,
     pub line: Color32,
     pub wrong: Color32,
-    kinds: [Color32; 7],
+    kinds: [Color32; 8],
+    dark: bool,
 }
 
 const fn hex(c: u32) -> Color32 {
@@ -40,7 +41,9 @@ const LIGHT: Palette = Palette {
         hex(0x7d7d7a),
         hex(0xb4b4b0),
         hex(0x9a9a96),
+        hex(0xf0b400),
     ],
+    dark: false,
 };
 
 const DARK: Palette = Palette {
@@ -59,7 +62,9 @@ const DARK: Palette = Palette {
         hex(0x70706d),
         hex(0xa3a39f),
         hex(0x868682),
+        hex(0xe3ae1c),
     ],
+    dark: true,
 };
 
 impl Palette {
@@ -74,9 +79,18 @@ impl Palette {
         self.kinds[kind as usize]
     }
 
+    /// The colour of its app, or else the one of its kind.
+    pub fn item(&self, tree: &Tree, id: Id) -> Color32 {
+        match tree.tint(id) {
+            Some(tint) if self.dark => tint.dark,
+            Some(tint) => tint.light,
+            None => self.kind(tree[id].kind),
+        }
+    }
+
     /// Behind the squares of a folder: its colour, almost gone.
-    pub fn group(&self, kind: Kind) -> Color32 {
-        self.kind(kind).lerp_to_gamma(self.surface, 0.76)
+    pub fn behind(&self, tree: &Tree, id: Id) -> Color32 {
+        self.item(tree, id).lerp_to_gamma(self.surface, 0.76)
     }
 
     /// Black or white, whichever reads better on `back`.
@@ -90,10 +104,10 @@ impl Palette {
             }
         };
         let light = 0.2126 * part(back.r()) + 0.7152 * part(back.g()) + 0.0722 * part(back.b());
-        if 1.05 / (light + 0.05) > (light + 0.05) / 0.0597 {
+        if 1.05 / (light + 0.05) > (light + 0.05) / 0.05 {
             Color32::WHITE
         } else {
-            hex(0x191919)
+            Color32::BLACK
         }
     }
 }

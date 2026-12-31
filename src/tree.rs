@@ -1,6 +1,9 @@
 //! What takes up the space, as a tree. Nodes live in one list and point to each other by position.
 
-use crate::sort::{Branch, Details, Sorter, is_video};
+use crate::{
+    colors::{Colors, Tint},
+    sort::{Branch, Details, Sorter, is_video},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -11,6 +14,7 @@ pub enum Kind {
     Ios,
     Other,
     Rest,
+    Cloud,
 }
 
 pub type Id = u32;
@@ -21,12 +25,15 @@ pub struct Node {
     pub files: u32,
     pub kind: Kind,
     pub parent: Id,
+    /// The colour of its app, as a position in `tints` plus one. Without app, 0.
+    tint: u16,
     /// The biggest first.
     pub children: Vec<Id>,
 }
 
 pub struct Tree {
     nodes: Vec<Node>,
+    tints: Vec<Tint>,
 }
 
 pub const ROOT: Id = 0;
@@ -39,12 +46,16 @@ impl std::ops::Index<Id> for Tree {
 }
 
 impl Tree {
-    pub fn new(groups: Vec<(&str, Kind, Branch)>) -> Self {
-        let mut me = Self { nodes: vec![] };
+    pub fn new(groups: Vec<(&str, Kind, Branch)>, colors: &Colors) -> Self {
+        let mut me = Self {
+            nodes: vec![],
+            tints: vec![],
+        };
         me.node("Everything".into(), 0, 0, Kind::Rest, ROOT);
         for (name, kind, branch) in groups {
             me.grow(name.into(), kind, branch, ROOT);
         }
+        me.paint(colors);
         me.close(ROOT);
         me
     }
@@ -57,6 +68,7 @@ impl Tree {
             files,
             kind,
             parent,
+            tint: 0,
             children: vec![],
         });
         if id != ROOT {
@@ -84,6 +96,30 @@ impl Tree {
             self.node(name, branch.small, branch.small_files, kind, id);
         }
         self.close(id);
+    }
+
+    /// Gives each app its colour, and the same one to all that is inside.
+    fn paint(&mut self, colors: &Colors) {
+        // A folder always comes before what is inside.
+        for id in 1..self.nodes.len() {
+            let n = &self.nodes[id];
+            let above = &self.nodes[n.parent as usize];
+            let app = n.kind == Kind::Apps && n.parent != ROOT && above.parent == ROOT;
+            let tint = if app && self.tints.len() < usize::from(u16::MAX) {
+                let color = colors.get(&n.name);
+                self.tints
+                    .push(color.map_or_else(|| Tint::of_name(&n.name), |&c| Tint::new(c)));
+                self.tints.len() as u16
+            } else {
+                above.tint
+            };
+            self.nodes[id].tint = tint;
+        }
+    }
+
+    pub fn tint(&self, id: Id) -> Option<Tint> {
+        let at = usize::from(self[id].tint).checked_sub(1)?;
+        self.tints.get(at).copied()
     }
 
     fn close(&mut self, id: Id) {
@@ -266,6 +302,18 @@ pub fn example(scale: u32) -> Phone {
         ("System/Library/Frameworks", 1700.0),
         ("Applications/several", 900.0),
         ("private/var/mobile/Media/Downloads/movie.mkv", 1900.0),
+        (
+            "private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Work/talk.key",
+            2600.0,
+        ),
+        (
+            "private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Trips/map.pdf",
+            900.0,
+        ),
+        (
+            "private/var/mobile/Library/Mobile Documents/iCloud~com~example~telegram/copy.zip",
+            1200.0,
+        ),
         ("private/var/mobile/Media/Recordings/class.m4a", 160.0),
         ("private/var/mobile/Media/Books/manual.pdf", 85.0),
     ] {
@@ -305,6 +353,21 @@ pub fn example(scale: u32) -> Phone {
             n += 1;
         }
     }
+
+    s.colors = [
+        ("WhatsApp", [37, 211, 102]),
+        ("Spotify", [30, 215, 96]),
+        ("Instagram", [214, 41, 118]),
+        ("TikTok", [238, 29, 82]),
+        ("YouTube", [255, 0, 0]),
+        ("Genshin Impact", [122, 108, 200]),
+        ("Telegram", [42, 171, 238]),
+        ("Google Maps", [52, 168, 83]),
+        ("Netflix", [229, 9, 20]),
+        ("Duolingo", [88, 204, 2]),
+    ]
+    .map(|(name, color)| (name.to_owned(), color))
+    .into();
 
     let about = Details {
         name: "Example iPhone".into(),

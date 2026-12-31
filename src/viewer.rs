@@ -101,7 +101,7 @@ impl Viewer {
                 .over_map
                 .or(self.over_list)
                 .is_some_and(|h| h == id || tree.step_towards(ROOT, h) == Some(id));
-            let color = p.kind(tree[id].kind);
+            let color = p.item(tree, id);
             let color = if r.hovered() || on { lit(color) } else { color };
             ui.painter().rect_filled(rect, round, color);
             if r.on_hover_cursor(CursorIcon::PointingHand)
@@ -131,7 +131,7 @@ impl Viewer {
                 }
                 let y = rect.center().y;
                 let dot = Rect::from_center_size(pos2(rect.left() + 13.5, y), vec2(11.0, 11.0));
-                ui.painter().rect_filled(dot, 3, p.kind(tree[id].kind));
+                ui.painter().rect_filled(dot, 3, p.item(tree, id));
                 let at = pos2(rect.left() + 26.0, y - name.size().y / 2.0);
                 let next = at + vec2(name.size().x + 6.0, 0.0);
                 ui.painter().galley(at, name, p.muted);
@@ -293,7 +293,7 @@ impl Viewer {
         if r.hovered() || on || r.has_focus() {
             ui.painter().rect_filled(rect, 8, p.panel);
         }
-        let color = p.kind(n.kind);
+        let color = p.item(tree, id);
         let inside = rect.shrink2(vec2(9.0, 0.0));
         let size = ui
             .painter()
@@ -373,8 +373,8 @@ impl Viewer {
             card(
                 ui,
                 "What is in the grey block?",
-                "Over the cable, iOS does not show what is inside System Data, nor a part of some \
-                 apps, like the chats of WhatsApp. Apple's full report shows all of it.",
+                "Over the cable, iOS does not show what is inside System Data or iCloud Drive, nor a \
+                 part of some apps, like the chats of WhatsApp. Apple's full report shows all of it.",
                 Some(button),
             );
         }
@@ -435,7 +435,7 @@ impl Viewer {
             }
             let back = match motion.inner_root {
                 ROOT => p.surface,
-                id => p.group(tree[id].kind),
+                id => p.behind(tree, id),
             };
             let back = back.lerp_to_gamma(p.surface, motion.zoom(t));
             painter.rect_filled(window, 4, back.gamma_multiply(solid));
@@ -549,9 +549,9 @@ fn square(painter: &Painter, tree: &Tree, tile: Tile, solid: f32, p: &Palette) {
     }
     let kind = tree[id].kind;
     let color = match look {
-        Look::Group => p.group(kind),
-        Look::Single => p.kind(kind),
-        Look::Dust => p.kind(kind).lerp_to_gamma(p.group(kind), 0.35),
+        Look::Group => p.behind(tree, id),
+        Look::Single => p.item(tree, id),
+        Look::Dust => p.item(tree, id).lerp_to_gamma(p.behind(tree, id), 0.35),
     };
     // Snapping the small ones to the pixels would make stripes, some thicker than others.
     let shape = RectShape::filled(rect, round(rect), color.gamma_multiply(solid));

@@ -19,18 +19,20 @@ use idevice::{
     installation_proxy::InstallationProxyClient,
     lockdown::LockdownClient,
     provider::{IdeviceProvider, UsbmuxdProvider},
+    springboardservices::SpringBoardServicesClient,
     usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice},
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::JoinSet,
-    time::sleep,
+    time::{sleep, timeout},
 };
 
 use crate::{
+    colors::{Colors, main_color},
     models,
     report::Reader,
-    sort::{AppSize, Details, from_cable, is_uuid},
+    sort::{AppSize, Details, from_cable, is_uuid, shown_name},
     tree::Phone,
 };
 
@@ -38,6 +40,29 @@ const LOOK_EVERY: Duration = Duration::from_millis(1200);
 /// iOS answers one request at a time on each connection, so several are opened.
 const CONNECTIONS: usize = 8;
 const CHUNK: usize = 1 << 20;
+const ICON_CONNECTIONS: usize = 4;
+/// The colours are nice to have: once all the rest is ready, they do not make anybody wait longer.
+const ICONS_WAIT: Duration = Duration::from_millis(1500);
+
+/// What talks to the iPhone on this computer only lets a few wait in line (five, on Linux). With the line
+/// full it turns the next one away, and it is only a matter of asking again. A macro, because threads do not
+/// accept a closure here.
+macro_rules! patiently {
+    ($ask:expr) => {{
+        let mut left = 150;
+        loop {
+            match $ask.await {
+                Err(IdeviceError::Socket(e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock && left > 0 =>
+                {
+                    left -= 1;
+                    sleep(Duration::from_millis(20)).await;
+                }
+                other => break other,
+            }
+        }
+    }};
+}
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Cable {
@@ -277,16 +302,16 @@ impl Hands {
         }
         let address = UsbmuxdAddr::from_env_var()?;
         let provider = d.to_provider(address.clone(), "phonediskgrid");
-        if let Ok(key) = provider.get_pairing_file().await {
-            let mut lockdown = LockdownClient::connect(&provider).await?;
+        if let Ok(key) = patiently!(provider.get_pairing_file()) {
+            let mut lockdown = open::<LockdownClient>(&provider).await?;
             match lockdown.start_session(&key).await {
                 Err(IdeviceError::InvalidHostID) => {}
                 other => return other.map(|_| provider),
             }
         }
-        let system = address.connect(0).await?.get_buid().await?;
+        let system = patiently!(address.connect(0))?.get_buid().await?;
         let host = uuid::Uuid::new_v4().to_string().to_uppercase();
-        let mut lockdown = LockdownClient::connect(&provider).await?;
+        let mut lockdown = open::<LockdownClient>(&provider).await?;
         let ask = lockdown.pair(host, system, None);
         // A locked iPhone answers at once; if it takes longer, it is because it is asking.
         let key = tokio::select! {
@@ -297,16 +322,20 @@ impl Hands {
                 self.until_unplugged(d).await;
             } => return Err(IdeviceError::DeviceNotFound),
         };
-        let mut service = address.connect(0).await?;
+        let mut service = patiently!(address.connect(0))?;
         service.save_pair_record(&d.udid, key.serialize()?).await?;
         Ok(provider)
     }
 
     async fn until_unplugged(&self, d: &UsbmuxdDevice) {
+        let mut silent = false;
         loop {
             sleep(LOOK_EVERY).await;
-            if !matches!(plugged().await, Ok(Some(now)) if now.device_id == d.device_id) {
-                return;
+            match plugged().await {
+                Ok(Some(now)) if now.device_id == d.device_id => silent = false,
+                // Once without an answer can be bad luck; twice, there is nobody.
+                Err(_) if !silent => silent = true,
+                _ => return,
             }
         }
     }
@@ -366,6 +395,7 @@ impl Hands {
         provider: &UsbmuxdProvider,
     ) -> Result<Result<Phone, String>, IdeviceError> {
         self.job(Job::Apps);
+        let icons = Icons::start(provider);
         let all = tokio::try_join!(
             details(provider),
             apps(provider, true),
@@ -381,7 +411,8 @@ impl Hands {
                 data: whole(a, "DynamicDiskUsage"),
             })
             .collect();
-        Ok(Ok(from_cable(about, &files, &apps)))
+        let colors = icons.colors().await;
+        Ok(Ok(from_cable(about, &files, &apps, colors)))
     }
 
     /// Every file that iOS shows over the cable: path, space on the disk and exact size.
@@ -427,7 +458,7 @@ impl Hands {
         self.job(Job::Looking);
         // Moves the new ones to where they can be read. If it fails, the old ones are still there.
         let _ = flush_reports(provider).await;
-        let mut afc = CrashReportCopyMobileClient::connect(provider)
+        let mut afc = open::<CrashReportCopyMobileClient>(provider)
             .await?
             .to_afc_client();
         let mut found = vec![];
@@ -466,8 +497,9 @@ impl Hands {
             done: 0,
             total: found.size,
         });
+        let icons = Icons::start(provider);
         let (about, apps) = tokio::try_join!(details(provider), apps(provider, false))?;
-        let mut afc = CrashReportCopyMobileClient::connect(provider)
+        let mut afc = open::<CrashReportCopyMobileClient>(provider)
             .await?
             .to_afc_client();
         let mut files = vec![];
@@ -494,9 +526,10 @@ impl Hands {
 
         let hands = self.clone();
         let total = found.size;
+        let colors = icons.colors().await;
         let read = tokio::task::spawn_blocking(move || {
             let count = AtomicU64::new(0);
-            let mut reader = Reader::new(folders(&apps));
+            let mut reader = Reader::new(folders(&apps), colors);
             hands.reading(total, &count, || {
                 for (path, data) in files {
                     let from = Cursor::new(data);
@@ -516,9 +549,14 @@ impl Hands {
     }
 }
 
+async fn open<S: IdeviceService>(provider: &UsbmuxdProvider) -> Result<S, IdeviceError> {
+    patiently!(S::connect(provider))
+}
+
 /// The first iPhone plugged in with a cable. It fails if nothing in the computer talks to iPhones.
 async fn plugged() -> Result<Option<UsbmuxdDevice>, IdeviceError> {
-    let mut service = UsbmuxdAddr::from_env_var()?.connect(0).await?;
+    let address = UsbmuxdAddr::from_env_var()?;
+    let mut service = patiently!(address.connect(0))?;
     let devices = service.get_devices().await?;
     Ok(devices
         .into_iter()
@@ -533,10 +571,9 @@ fn explain(e: &IdeviceError) -> String {
 }
 
 async fn details(provider: &UsbmuxdProvider) -> Result<Details, IdeviceError> {
-    let mut lockdown = LockdownClient::connect(provider).await?;
-    lockdown
-        .start_session(&provider.get_pairing_file().await?)
-        .await?;
+    let mut lockdown = open::<LockdownClient>(provider).await?;
+    let key = patiently!(provider.get_pairing_file())?;
+    lockdown.start_session(&key).await?;
     let mut about = Details::default();
     for (key, place) in [
         ("DeviceName", &mut about.name),
@@ -551,7 +588,7 @@ async fn details(provider: &UsbmuxdProvider) -> Result<Details, IdeviceError> {
         about.total = whole(&disk, "TotalDiskCapacity");
         about.system = whole(&disk, "TotalSystemCapacity");
     }
-    let mut afc = AfcClient::connect(provider).await?;
+    let mut afc = open::<AfcClient>(provider).await?;
     let disk = afc.get_device_info().await?;
     about.free = disk.free_bytes as u64;
     if about.total == 0 {
@@ -578,8 +615,76 @@ async fn apps(provider: &UsbmuxdProvider, sizes: bool) -> Result<Vec<plist::Valu
         ("ApplicationType", plist::Value::from("Any")),
         ("ReturnAttributes", plist::Value::Array(wanted)),
     ]);
-    let mut service = InstallationProxyClient::connect(provider).await?;
+    let mut service = open::<InstallationProxyClient>(provider).await?;
     service.browse(Some(options.into())).await
+}
+
+/// The colours of the icons, read while other things are being done.
+struct Icons {
+    found: Arc<Mutex<Colors>>,
+    /// If the scan is left halfway, this ends too.
+    work: JoinSet<Result<(), IdeviceError>>,
+}
+
+impl Icons {
+    fn start(provider: &UsbmuxdProvider) -> Self {
+        let found = Arc::default();
+        let mut work = JoinSet::new();
+        work.spawn(icons(provider.clone(), Arc::clone(&found)));
+        Self { found, work }
+    }
+
+    /// What there is by now. An app without icon gets a colour from its name.
+    async fn colors(mut self) -> Colors {
+        let _ = timeout(ICONS_WAIT, self.work.join_next()).await;
+        std::mem::take(&mut *self.found.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+async fn icons(provider: UsbmuxdProvider, found: Arc<Mutex<Colors>>) -> Result<(), IdeviceError> {
+    let pending: Vec<_> = apps(&provider, false)
+        .await?
+        .iter()
+        .map(|a| (text(a, "CFBundleIdentifier"), app_name(a)))
+        .collect();
+    let pending = Arc::new(Mutex::new(pending));
+    let mut workers = JoinSet::new();
+    for _ in 0..ICON_CONNECTIONS {
+        workers.spawn(read_icons(provider.clone(), pending.clone(), found.clone()));
+    }
+    while let Some(ended) = workers.join_next().await {
+        ended.map_err(|e| IdeviceError::InternalError(e.to_string()))??;
+    }
+    Ok(())
+}
+
+async fn read_icons(
+    provider: UsbmuxdProvider,
+    pending: Arc<Mutex<Vec<(String, String)>>>,
+    found: Arc<Mutex<Colors>>,
+) -> Result<(), IdeviceError> {
+    let mut service = open::<SpringBoardServicesClient>(&provider).await?;
+    loop {
+        let next = pending.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let Some((id, name)) = next else {
+            return Ok(());
+        };
+        let png = match service.get_icon_pngdata(id.clone()).await {
+            Ok(png) => png,
+            // Apps without a window have no icon.
+            Err(IdeviceError::UnexpectedResponse(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        let color = tokio::task::spawn_blocking(move || {
+            let icon = eframe::icon_data::from_png_bytes(&png).ok()?;
+            main_color(&icon.rgba)
+        });
+        if let Ok(Some(color)) = color.await {
+            let mut found = found.lock().unwrap_or_else(|e| e.into_inner());
+            found.insert(shown_name(&id, &name).to_owned(), color);
+            found.insert(name, color);
+        }
+    }
 }
 
 fn text(a: &plist::Value, key: &str) -> String {
@@ -703,7 +808,7 @@ struct Walk {
 
 /// One of the connections that go through the files. It ends when none is left.
 async fn walk(provider: UsbmuxdProvider, shared: Arc<Mutex<Walk>>) -> Result<(), IdeviceError> {
-    let mut afc = AfcClient::connect(&provider).await?;
+    let mut afc = open::<AfcClient>(&provider).await?;
     let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let step = {
@@ -771,6 +876,32 @@ mod tests {
         let names = folders(&[a, app(&[("CFBundleIdentifier", "only.id".into())])]);
         assert_eq!(names.len(), 2);
         assert_eq!(names[&uuid("C")], "WhatsApp");
+    }
+
+    #[tokio::test]
+    async fn asks_again_only_when_the_line_is_full() {
+        let fails = |kind: std::io::ErrorKind| IdeviceError::Socket(kind.into());
+        let mut times = 0;
+        let mut ask = |kind| {
+            times += 1;
+            let answer = if times < 4 {
+                Err(fails(kind))
+            } else {
+                Ok(times)
+            };
+            std::future::ready(answer)
+        };
+        let answer = patiently!(ask(std::io::ErrorKind::WouldBlock));
+        assert_eq!(answer.unwrap(), 4);
+
+        times = 0;
+        let mut ask = |kind| {
+            times += 1;
+            std::future::ready(Err::<(), _>(fails(kind)))
+        };
+        let answer: Result<(), _> = patiently!(ask(std::io::ErrorKind::NotFound));
+        assert!(answer.is_err());
+        assert_eq!(times, 1);
     }
 
     /// With an iPhone: cargo test --release -- --ignored --nocapture real_iphone

@@ -1,0 +1,7 @@
+- [x] iCloud Drive is a block of its own in the full report
+- [x] Each app has a colour from its icon, or from its name when there is no icon
+- [x] The map, the list and the cards use the colour of the app, in light and dark
+- [x] With a real iPhone: the scan takes about the same, and the sizes are the same as before
+  - Reading the 305 icons adds 0.3 s to a scan of 10 s, measured four times with them and four without, taking turns
+- [x] A scan does not fail when the service that talks to the iPhone has its line full
+- [x] By hand: the colours look good on the screen

@@ -68,7 +68,7 @@ fn scanned() -> Phone {
         app("Maps", 300, 2_000),
         app("Game", 4_000, 9_000),
     ];
-    from_cable(about, &files, &apps)
+    from_cable(about, &files, &apps, Default::default())
 }
 
 const NORMAL: Vec2 = vec2(1220.0, 800.0);
