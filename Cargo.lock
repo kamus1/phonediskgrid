@@ -1937,6 +1937,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2927,6 +2929,7 @@ dependencies = [
  "flate2",
  "hashbrown 0.17.2",
  "idevice",
+ "image",
  "plist",
  "rfd",
  "tar",

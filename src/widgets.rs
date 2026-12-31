@@ -1,6 +1,6 @@
 //! Small pieces that the window is made of.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use eframe::egui::{
     self, Color32, CursorIcon, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response, Role,
@@ -52,6 +52,23 @@ fn strip<R>(panel: egui::Panel, frame: Frame, ui: &mut Ui, add: impl FnOnce(&mut
         ui.ctx().request_repaint();
     }
     shown.inner
+}
+
+/// How far a list has to be scrolled to see one of its rows, if it cannot be seen already.
+/// `seen` is the part that was in sight, and `tall` the height of a row.
+pub fn scroll_to(seen: &Range<f32>, row: usize, tall: f32) -> Option<f32> {
+    let top = row as f32 * tall;
+    let height = seen.end - seen.start;
+    if height <= 0.0 {
+        // Nothing has been drawn yet: a few rows from the top.
+        Some((top - 5.0 * tall).max(0.0))
+    } else if top < seen.start {
+        Some(top)
+    } else if top + tall > seen.end {
+        Some(top + tall - height)
+    } else {
+        None
+    }
 }
 
 /// Two or more names side by side, with one chosen. Returns the one that was clicked.

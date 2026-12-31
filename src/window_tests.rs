@@ -1,6 +1,6 @@
 //! Uses the whole window without opening it. With SHOTS=<folder> it also saves pictures of it.
 
-use eframe::egui::{Key, OutputCommand, Theme, Vec2, vec2};
+use eframe::egui::{Color32, ColorImage, Key, OutputCommand, Theme, Vec2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -220,6 +220,68 @@ fn the_list_opens_folders_in_place_and_keeps_the_view() {
     h.get_by_label("Sort by items");
     h.get_by_label("What is in the grey block?");
     shot(&mut h, "list-cable-dark");
+}
+
+#[test]
+fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
+    let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(example(1)));
+    let desk = h.state().link.desk.clone();
+    h.get_by_label("Biggest files").click();
+    h.run();
+    h.get_by_label("100APPLE/IMG_0529V.MOV").click();
+    h.run();
+    h.get_by_label("Plug the iPhone in to see it.");
+    shot(&mut h, "picture-unplugged-dark");
+    assert!(desk.wanted().is_empty());
+
+    // Once it is plugged in, the picture is asked for, and it appears when it comes.
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.run_steps(3);
+    let wanted = desk.wanted();
+    assert_eq!(wanted.len(), 1);
+    assert_eq!(wanted[0].path, "/DCIM/100APPLE/IMG_0529V.MOV");
+    let pixel = |i: usize| {
+        let (x, y) = ((i % 480) as u8 / 2, (i / 480 / 3) as u8);
+        Color32::from_rgb(x, y + 60, 200 - x / 2)
+    };
+    let picture = ColorImage::new([480, 360], (0..480 * 360).map(pixel).collect());
+    desk.give(wanted[0].clone(), Some(picture));
+    h.run();
+    let name = "Picture of 100APPLE/IMG_0529V.MOV";
+    let small = h.get_all_by_label(name).last().unwrap().rect();
+    shot(&mut h, "picture-card-dark");
+    assert!(desk.wanted().is_empty(), "it is not asked for again");
+    // The card is taller now, but the row is still in sight.
+    h.get_by_label("100APPLE/IMG_0529V.MOV");
+
+    h.get_all_by_label(name).last().unwrap().click();
+    h.run();
+    let wide = |h: &Window| {
+        let all = h.get_all_by_label(name).map(|n| n.rect().width());
+        all.fold(0.0, f32::max)
+    };
+    assert!(wide(&h) > small.width() * 2.0);
+    shot(&mut h, "picture-big-dark");
+    // Escape only closes the picture.
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(wide(&h), small.width());
+
+    // One that this iPhone does not have.
+    h.get_by_label("Contents").click();
+    h.run();
+    h.get_all_by_label("Photos and videos")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_label("Videos").click();
+    h.run();
+    h.get_by_label("101APPLE/IMG_1127V.MOV").click();
+    h.run_steps(3);
+    desk.give(desk.wanted()[0].clone(), None);
+    h.run();
+    h.get_by_label("This iPhone has no picture of it.");
 }
 
 #[test]

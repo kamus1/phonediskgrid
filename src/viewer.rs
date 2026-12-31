@@ -2,14 +2,18 @@
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Painter, PointerButton,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, epaint::RectShape,
-    pos2, text::LayoutJob, vec2,
+    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
+    epaint::RectShape, pos2, text::LayoutJob, vec2,
 };
+
+use std::{ops::Range, rc::Rc};
 
 use crate::{
     advice::how_to_delete,
     list::List,
     map::{Layout, Look, Motion, Tile},
+    pictures::{Album, Picture, Wanted},
+    sort::is_video,
     theme::{Palette, strong, text},
     tree::{
         Id, Kind, Notice, Phone, ROOT, Source, Tree, date_text, percent_text, short, size_text,
@@ -19,6 +23,8 @@ use crate::{
 
 const MOVE_SECONDS: f64 = 0.32;
 const ROW: f32 = 46.0;
+/// How tall is the picture in the card.
+const PICTURE: f32 = 170.0;
 const COPIED_SECONDS: f64 = 1.6;
 /// The folders that the card shows, when something is in many.
 const PLACES: usize = 3;
@@ -38,6 +44,9 @@ enum View {
 
 pub struct Viewer {
     pub phone: Phone,
+    album: Rc<Album>,
+    /// If the picture of the chosen one is shown bigger.
+    big: bool,
     mode: Mode,
     folders: List,
     /// The folder that the grid is in.
@@ -49,8 +58,10 @@ pub struct Viewer {
     copied: Option<f64>,
     /// How tall is what the card has inside. A panel cannot know it before drawing it.
     card_height: f32,
-    /// Frames left for keeping the row of the chosen file in sight, while the card opens.
+    /// Frames left for keeping the row of the chosen file in sight, while the card changes its height.
     reveal: u8,
+    /// The part of the list that was in sight.
+    seen: Range<f32>,
     view: View,
     /// What the pointer is on, to light it up in the other places too.
     over_map: Option<Id>,
@@ -64,9 +75,11 @@ pub struct Viewer {
 
 impl Viewer {
     /// It opens the way it was being used `before`.
-    pub fn new(phone: Phone, before: Option<&Self>) -> Self {
+    pub fn new(phone: Phone, album: Rc<Album>, before: Option<&Self>) -> Self {
         Self {
             phone,
+            album,
+            big: false,
             mode: before.map_or(Mode::Grid, |b| b.mode),
             folders: List::new(before.map(|b| &b.folders)),
             here: ROOT,
@@ -74,6 +87,7 @@ impl Viewer {
             copied: None,
             card_height: 0.0,
             reveal: 0,
+            seen: 0.0..0.0,
             view: View::Contents,
             over_map: None,
             over_list: None,
@@ -178,7 +192,7 @@ impl Viewer {
             let color = if r.hovered() || on { lit(color) } else { color };
             ui.painter().rect_filled(rect, round, color);
             if r.on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_ui_at_pointer(|ui| about(ui, &self.phone, id, p))
+                .on_hover_ui_at_pointer(|ui| about(ui, &self.phone, &self.album, id, p))
                 .clicked()
             {
                 enter = Some(id);
@@ -309,13 +323,15 @@ impl Viewer {
         let mut area = ScrollArea::vertical().id_salt("list").auto_shrink(false);
         if fresh {
             area = area.vertical_scroll_offset(0.0);
+        } else if self.reveal > 0
+            && let Some(at) = self.rows.iter().position(|&id| self.chosen == Some(id))
+            && let Some(offset) = widgets::scroll_to(&self.seen, at, ROW)
+        {
+            area = area.vertical_scroll_offset(offset);
         }
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut row = |ui: &mut Ui, id: Id| {
             let r = self.row(ui, id, most, p);
-            if self.reveal > 0 && self.chosen == Some(id) {
-                r.scroll_to_me(None);
-            }
             if r.hovered() {
                 over = Some(id);
             }
@@ -323,17 +339,23 @@ impl Viewer {
                 clicked = Some(id);
             }
         };
-        if self.here == ROOT && self.view == View::Contents {
+        let seen = |state: &egui::scroll_area::State, inside: Rect| {
+            let top = state.clamped_offset().y;
+            top..top + inside.height()
+        };
+        self.seen = if self.here == ROOT && self.view == View::Contents {
             // Few rows, and below them things worth telling.
-            area.show(ui, |ui| {
+            let shown = area.show(ui, |ui| {
                 self.rows.iter().for_each(|&id| row(ui, id));
                 asked = self.notes(ui, reports, p);
             });
+            seen(&shown.state, shown.inner_rect)
         } else {
-            area.show_rows(ui, ROW, self.rows.len(), |ui, range| {
+            let shown = area.show_rows(ui, ROW, self.rows.len(), |ui, range| {
                 self.rows[range].iter().for_each(|&id| row(ui, id));
             });
-        }
+            seen(&shown.state, shown.inner_rect)
+        };
         self.over_list = over;
         if self.reveal > 0 {
             self.reveal -= 1;
@@ -411,7 +433,7 @@ impl Viewer {
         if folder {
             r
         } else {
-            r.on_hover_ui_at_pointer(|ui| about(ui, &self.phone, id, p))
+            r.on_hover_ui_at_pointer(|ui| about(ui, &self.phone, &self.album, id, p))
         }
     }
 
@@ -549,7 +571,7 @@ impl Viewer {
                 response
             };
             if tile.id != self.here {
-                r.on_hover_ui_at_pointer(|ui| about(ui, &self.phone, tile.id, p));
+                r.on_hover_ui_at_pointer(|ui| about(ui, &self.phone, &self.album, tile.id, p));
             }
         }
         if let Some(id) = pick {
@@ -571,6 +593,7 @@ impl Viewer {
                     .show(ui, |ui| self.card(ui, p));
                 if self.card_height != shown.content_size.y {
                     self.card_height = shown.content_size.y;
+                    self.reveal = 4;
                     ui.ctx().request_repaint();
                 }
             });
@@ -601,6 +624,22 @@ impl Viewer {
             ui.painter().galley(at, size, p.ink);
         });
 
+        if let Some(wanted) = Wanted::new(&self.phone.tree, id) {
+            let picture = self.album.get(&wanted);
+            ui.add_space(4.0);
+            let tall = match picture {
+                Picture::Nothing(_) => 44.0,
+                _ => PICTURE,
+            };
+            let room = vec2(ui.available_width(), tall);
+            let r = picture_of(ui, &picture, &n.name, room, p);
+            if matches!(picture, Picture::Ready(_))
+                && r.on_hover_cursor(CursorIcon::ZoomIn).clicked()
+            {
+                self.big = true;
+            }
+            ui.add_space(4.0);
+        }
         if n.modified > 0 && n.files == 1 {
             let date = date_text(n.modified, "%-d %b %Y, %H:%M");
             ui.label(title(&format!("Modified {date}")));
@@ -654,6 +693,7 @@ impl Viewer {
     /// Draws everything. True if the full report was asked for. `reports` is if the iPhone has one.
     pub fn show(&mut self, ui: &mut Ui, reports: bool, p: &Palette) -> bool {
         let back = !egui::Popup::is_any_open(ui.ctx())
+            && !self.big
             && ui.input(|i| {
                 i.key_pressed(Key::Escape)
                     || i.key_pressed(Key::Backspace)
@@ -675,8 +715,10 @@ impl Viewer {
             .show(ui, |ui| match self.mode {
                 Mode::Grid => {
                     if self.here != ROOT || self.chosen.is_some() {
-                        // Never more than half, so that the list can still be used.
-                        let most = ui.available_height() * 0.55;
+                        // The list has to have room too. A picture is worth more of it.
+                        let camera = self.chosen.and_then(|id| Wanted::new(&self.phone.tree, id));
+                        let part = if camera.is_some() { 0.64 } else { 0.55 };
+                        let most = ui.available_height() * part;
                         let around = Frame::new().inner_margin(Margin {
                             right: 8,
                             top: 8,
@@ -728,7 +770,40 @@ impl Viewer {
                     }
                 }
             });
+        self.bigger(ui, p);
         list.inner
+    }
+
+    /// The picture of the chosen one, over the whole window.
+    fn bigger(&mut self, ui: &Ui, p: &Palette) {
+        let wanted = self.chosen.and_then(|id| Wanted::new(&self.phone.tree, id));
+        let Some((id, wanted)) = self.chosen.zip(wanted).filter(|_| self.big) else {
+            self.big = false;
+            return;
+        };
+        let picture = self.album.get(&wanted);
+        let frame = Frame::new()
+            .fill(p.surface)
+            .stroke(Stroke::new(1.0, p.line))
+            .corner_radius(14)
+            .inner_margin(12.0);
+        let shown = egui::Modal::new(egui::Id::unique("picture"))
+            .frame(frame)
+            .show(ui.ctx(), |ui| {
+                // They are small: at more than double their size there is nothing else to see.
+                let size = match &picture {
+                    Picture::Ready(t) => t.resolution_vec2(),
+                    _ => vec2(480.0, 360.0),
+                };
+                let room = ui.ctx().content_rect().size() - vec2(80.0, 100.0);
+                let scale = (room / size).min_elem().clamp(0.1, 2.0);
+                let name = &self.phone.tree[id].name;
+                let r = picture_of(ui, &picture, name, size * scale, p);
+                r.on_hover_cursor(CursorIcon::ZoomOut).clicked()
+            });
+        if shown.inner || shown.should_close() {
+            self.big = false;
+        }
     }
 }
 
@@ -827,11 +902,18 @@ fn stripes(painter: &Painter, rect: Rect, color: Color32) {
 }
 
 /// The card beside the pointer.
-fn about(ui: &mut Ui, phone: &Phone, id: Id, p: &Palette) {
+fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     let tree = &phone.tree;
     let n = &tree[id];
     ui.set_max_width(320.0);
     ui.spacing_mut().item_spacing.y = 3.0;
+    // Without the iPhone it is enough to say it in the card.
+    if let Some(wanted) = Wanted::new(tree, id)
+        && let picture @ (Picture::Ready(_) | Picture::Waiting) = album.get(&wanted)
+    {
+        picture_of(ui, &picture, &n.name, vec2(240.0, 200.0), p);
+        ui.add_space(4.0);
+    }
     ui.label(RichText::new(&n.name).font(strong(14.0)));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
@@ -848,4 +930,42 @@ fn about(ui: &mut Ui, phone: &Phone, id: Id, p: &Palette) {
     if n.files > 1 {
         ui.label(muted(phone.files_text(n.files)));
     }
+}
+
+/// A picture inside of `room`, or what there is to say while there is none.
+fn picture_of(ui: &mut Ui, picture: &Picture, name: &str, room: Vec2, p: &Palette) -> Response {
+    let (rect, r) = ui.allocate_exact_size(room, Sense::click());
+    let texture = match picture {
+        Picture::Ready(texture) => texture,
+        Picture::Waiting => {
+            ui.painter().rect_filled(rect, 8, p.line);
+            return r;
+        }
+        Picture::Nothing(why) => {
+            ui.painter().rect_filled(rect, 8, p.line);
+            describe(&r, Role::Label, why);
+            let middle = Align2::CENTER_CENTER;
+            ui.painter()
+                .text(rect.center(), middle, why, text(12.5), p.muted);
+            return r;
+        }
+    };
+    describe(&r, Role::Image, &format!("Picture of {name}"));
+    let size = texture.resolution_vec2();
+    let size = size * (room / size).min_elem();
+    let at = Rect::from_center_size(rect.center(), size);
+    egui::Image::new(texture).corner_radius(8).paint_at(ui, at);
+    if is_video(name) {
+        let c = at.center();
+        ui.painter()
+            .circle_filled(c, 18.0, Color32::from_black_alpha(140));
+        let points = [vec2(-5.0, -8.0), vec2(9.0, 0.0), vec2(-5.0, 8.0)];
+        let points = points.map(|v| c + v).to_vec();
+        ui.painter().add(egui::Shape::convex_polygon(
+            points,
+            Color32::WHITE,
+            Stroke::NONE,
+        ));
+    }
+    r
 }

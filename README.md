@@ -23,7 +23,7 @@ So far it has only been tried on Linux, with an iPhone 13 (iOS 27.2.1).
 
 Next to the grid there is a list, with folders that open in place and columns to sort by size, share, files or date.
 
-Click a file, or go into a block, to see its path on the iPhone, copy it, and read where on the iPhone it can be deleted.
+Click a file, or go into a block, to see its path on the iPhone, copy it, and read where on the iPhone it can be deleted. Of a photo or a video it also shows its picture, while the iPhone is plugged in.
 
 ## Work on it
 
@@ -32,7 +32,7 @@ It is written in Rust, and [egui](https://github.com/emilk/egui) draws the windo
     cargo run --release
     cargo test
 
-With an iPhone plugged in, `cargo test -- --ignored --nocapture real_iphone` scans it and prints what it finds. With `SHOTS=<folder>`, `cargo test` also saves pictures of the window.
+With an iPhone plugged in, `cargo test -- --ignored --nocapture real_iphone` scans it and prints what it finds. `real_pictures`, instead, brings the picture of each photo and video. With `SHOTS=<folder>`, `cargo test` also saves pictures of the window.
 
 The `Build` action makes the files for the three systems: by hand from GitHub, or with a tag like `v0.1.0`, which also publishes them.
 

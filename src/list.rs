@@ -10,7 +10,7 @@ use eframe::egui::{
 use crate::{
     theme::{Palette, strong, text},
     tree::{Id, Phone, ROOT, Source, Tree, count_text, date_text, percent_text, short, size_text},
-    widgets::{describe, elided},
+    widgets::{describe, elided, scroll_to},
 };
 
 const ROW: f32 = 28.0;
@@ -212,16 +212,9 @@ impl List {
         let mut area = ScrollArea::vertical().id_salt("folders").auto_shrink(false);
         if std::mem::take(&mut self.reveal)
             && let Some(at) = chosen.and_then(|id| self.rows.iter().position(|r| r.0 == id))
+            && let Some(offset) = scroll_to(&self.seen, at, ROW)
         {
-            let top = at as f32 * ROW;
-            let tall = self.seen.end - self.seen.start;
-            if tall <= 0.0 {
-                area = area.vertical_scroll_offset((top - 5.0 * ROW).max(0.0));
-            } else if top < self.seen.start {
-                area = area.vertical_scroll_offset(top);
-            } else if top + ROW > self.seen.end {
-                area = area.vertical_scroll_offset(top + ROW - tall);
-            }
+            area = area.vertical_scroll_offset(offset);
         }
         let (mut over, mut turn, mut pick) = (None, None, None);
         let shown = area.show_rows(ui, ROW, self.rows.len(), |ui, range| {

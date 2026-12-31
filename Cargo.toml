@@ -12,6 +12,7 @@ flate2 = "1"
 hashbrown = "0.17"
 # Its README warns that any version before 0.2 can change how it is used.
 idevice = { version = "=0.1.69", default-features = false, features = ["ring", "usbmuxd", "pair", "afc", "installation_proxy", "crashreportcopymobile", "springboardservices"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 plist = "1"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tar = { version = "0.4", default-features = false }

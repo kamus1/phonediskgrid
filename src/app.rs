@@ -1,6 +1,6 @@
 //! The window: the iPhone and what is being done with it, and what takes up its space.
 
-use std::{path::PathBuf, sync::mpsc};
+use std::{path::PathBuf, rc::Rc, sync::mpsc};
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui,
@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use crate::{
     phone::{Cable, Found, Job, Link, Order},
+    pictures::Album,
     theme::{Palette, strong, text},
     tree::{Kind, Source, count_text, example, size_text},
     viewer::Viewer,
@@ -19,6 +20,7 @@ const APPLE_DEVICES: &str = "https://apps.microsoft.com/detail/9np83lwlpz9k";
 
 pub struct App {
     pub link: Link,
+    album: Rc<Album>,
     viewer: Option<Viewer>,
     /// If this connection was already used to scan by itself.
     welcomed: bool,
@@ -42,6 +44,7 @@ enum Ask {
 impl App {
     pub fn new(link: Link) -> Self {
         Self {
+            album: Rc::new(Album::new(link.desk.clone())),
             link,
             viewer: None,
             welcomed: false,
@@ -53,13 +56,13 @@ impl App {
 
     #[cfg(test)]
     pub fn show(&mut self, phone: crate::tree::Phone) {
-        self.viewer = Some(Viewer::new(phone, self.viewer.as_ref()));
+        self.viewer = Some(Viewer::new(phone, self.album.clone(), self.viewer.as_ref()));
     }
 
     /// What does not need a click.
     fn advance(&mut self, ctx: &Context) {
         if let Some(phone) = self.link.result() {
-            self.viewer = Some(Viewer::new(phone, self.viewer.as_ref()));
+            self.viewer = Some(Viewer::new(phone, self.album.clone(), self.viewer.as_ref()));
         }
         let (ready, busy) = {
             let s = self.link.status();
@@ -103,7 +106,7 @@ impl App {
             }
             Ask::Report(found) => self.link.order(Order::Open(found)),
             Ask::Steps => self.steps = true,
-            Ask::Example => self.viewer = Some(Viewer::new(example(1), None)),
+            Ask::Example => self.viewer = Some(Viewer::new(example(1), self.album.clone(), None)),
             Ask::Choose if self.choosing.is_none() => {
                 let (send, receive) = mpsc::channel();
                 self.choosing = Some(receive);
@@ -368,6 +371,7 @@ impl eframe::App for App {
                 reports: s.reports.clone().unwrap_or_default(),
             }
         };
+        self.album.receive(&ctx, now.cable == Cable::Ready);
         let mut ask = None;
         let frame = widgets::margin(p, 22, 22, 14, 8);
         widgets::top("header", frame, ui, |ui| {
@@ -394,6 +398,7 @@ impl eframe::App for App {
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             drop_here(&ctx, p);
         }
+        self.album.ask();
         // Two clicks on the same thing would do the work twice.
         if let Some(ask) = ask
             && (now.job.is_none() || matches!(ask, Ask::Steps))

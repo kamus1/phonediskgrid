@@ -9,6 +9,7 @@ mod list;
 mod map;
 mod models;
 mod phone;
+mod pictures;
 mod report;
 mod sort;
 mod theme;

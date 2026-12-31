@@ -31,6 +31,7 @@ use tokio::{
 use crate::{
     colors::{Colors, main_color},
     models,
+    pictures::{self, Desk},
     report::{Reader, when},
     sort::{AppSize, Details, Media, from_cable, is_uuid, shown_name},
     tree::Phone,
@@ -118,9 +119,11 @@ pub struct Link {
     orders: UnboundedSender<Order>,
     results: mpsc::Receiver<Phone>,
     send_result: mpsc::Sender<Phone>,
+    /// Where the pictures are asked for and left.
+    pub desk: Arc<Desk>,
 }
 
-type Redraw = Arc<dyn Fn() + Send + Sync>;
+pub type Redraw = Arc<dyn Fn() + Send + Sync>;
 
 impl Link {
     pub fn start(redraw: impl Fn() + Send + Sync + 'static) -> Self {
@@ -129,6 +132,7 @@ impl Link {
             status: me.status.clone(),
             results: me.send_result.clone(),
             redraw: Arc::new(redraw),
+            desk: me.desk.clone(),
         };
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -151,6 +155,7 @@ impl Link {
             orders,
             results,
             send_result,
+            desk: Arc::default(),
         };
         (me, inbox)
     }
@@ -173,6 +178,7 @@ impl Link {
             status: self.status.clone(),
             results: self.send_result.clone(),
             redraw: Arc::new(redraw),
+            desk: self.desk.clone(),
         };
         std::thread::spawn(move || {
             let total =
@@ -195,6 +201,7 @@ struct Hands {
     status: Arc<Mutex<Status>>,
     results: mpsc::Sender<Phone>,
     redraw: Redraw,
+    desk: Arc<Desk>,
 }
 
 impl Hands {
@@ -349,6 +356,13 @@ impl Hands {
     ) {
         while orders.try_recv().is_ok() {}
         self.cable(Cable::Ready);
+        // On its own, so that a scan does not make it wait. It ends when the iPhone is unplugged.
+        let mut pictures = JoinSet::new();
+        pictures.spawn(pictures::serve(
+            provider.clone(),
+            self.desk.clone(),
+            self.redraw.clone(),
+        ));
         let gone = self.until_unplugged(d);
         tokio::pin!(gone);
         loop {
@@ -548,7 +562,7 @@ impl Hands {
     }
 }
 
-async fn open<S: IdeviceService>(provider: &UsbmuxdProvider) -> Result<S, IdeviceError> {
+pub async fn open<S: IdeviceService>(provider: &UsbmuxdProvider) -> Result<S, IdeviceError> {
     patiently!(S::connect(provider))
 }
 
@@ -731,7 +745,7 @@ fn folders(apps: &[plist::Value]) -> HashMap<String, String> {
     names
 }
 
-struct Info {
+pub struct Info {
     folder: bool,
     file: bool,
     blocks: u64,
@@ -741,8 +755,21 @@ struct Info {
     created: i64,
 }
 
+impl Info {
+    /// Blocks, not size: a photo that is only in iCloud takes no space here.
+    pub fn space(&self) -> u64 {
+        self.blocks * 512
+    }
+
+    pub fn date(&self) -> u32 {
+        let seconds = |nanos: i64| (nanos / 1_000_000_000).max(0) as u64;
+        let now = chrono::Utc::now().timestamp().max(0) as u64;
+        when(seconds(self.modified), seconds(self.created), now)
+    }
+}
+
 /// None if iOS does not let this one be seen.
-async fn info(afc: &mut AfcClient, path: &str) -> Result<Option<Info>, IdeviceError> {
+pub async fn info(afc: &mut AfcClient, path: &str) -> Result<Option<Info>, IdeviceError> {
     let values = match afc.get_file_info_raw(path).await {
         Ok(v) => v,
         Err(IdeviceError::Afc(_)) => return Ok(None),
@@ -766,7 +793,7 @@ async fn info(afc: &mut AfcClient, path: &str) -> Result<Option<Info>, IdeviceEr
 }
 
 /// The full paths inside a folder. Empty if iOS does not let it be seen.
-async fn list(afc: &mut AfcClient, folder: &str) -> Result<Vec<String>, IdeviceError> {
+pub async fn list(afc: &mut AfcClient, folder: &str) -> Result<Vec<String>, IdeviceError> {
     let names = match afc.list_dir(folder).await {
         Ok(names) => names,
         Err(IdeviceError::Afc(_)) => vec![],
@@ -812,8 +839,6 @@ struct Walk {
 async fn walk(provider: UsbmuxdProvider, shared: Arc<Mutex<Walk>>) -> Result<(), IdeviceError> {
     let mut afc = open::<AfcClient>(&provider).await?;
     let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
-    let seconds = |nanos: i64| (nanos / 1_000_000_000).max(0) as u64;
-    let now = seconds(chrono::Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX));
     loop {
         let step = {
             let mut w = lock();
@@ -839,14 +864,13 @@ async fn walk(provider: UsbmuxdProvider, shared: Arc<Mutex<Walk>>) -> Result<(),
                     match info(&mut afc, &path).await? {
                         Some(i) if i.folder => lock().pending.push(Step::List(path)),
                         Some(i) if i.file => {
-                            // Blocks, not size: a photo that is only in iCloud takes no space here.
                             let mut w = lock();
-                            w.bytes += i.blocks * 512;
+                            w.bytes += i.space();
                             w.files.push(Media {
                                 path,
-                                size: i.blocks * 512,
+                                size: i.space(),
                                 exact: i.size,
-                                modified: when(seconds(i.modified), seconds(i.created), now),
+                                modified: i.date(),
                             });
                         }
                         _ => {}
@@ -911,6 +935,57 @@ mod tests {
         let answer: Result<(), _> = patiently!(ask(std::io::ErrorKind::NotFound));
         assert!(answer.is_err());
         assert_eq!(times, 1);
+    }
+
+    /// With an iPhone: cargo test --release -- --ignored --nocapture real_pictures
+    #[test]
+    #[ignore]
+    fn real_pictures() {
+        use crate::{
+            pictures::{Wanted, find},
+            tree::{Kind, ROOT},
+        };
+        let link = Link::start(|| {});
+        let start = std::time::Instant::now();
+        let mut ordered = false;
+        let phone = loop {
+            assert!(start.elapsed().as_secs() < 60, "{:?}", link.status().cable);
+            if link.status().cable == Cable::Ready && !ordered {
+                ordered = true;
+                link.order(Order::Scan);
+            }
+            if let Some(phone) = link.result() {
+                break phone;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let device = plugged().await.unwrap().unwrap();
+            let provider = device.to_provider(UsbmuxdAddr::from_env_var().unwrap(), "test");
+            let mut afc = open::<AfcClient>(&provider).await.unwrap();
+            let mut counts = [[0; 2]; 2];
+            let (mut times, mut pending) = (vec![], vec![ROOT]);
+            while let Some(id) = pending.pop() {
+                pending.extend(&phone.tree[id].children);
+                let Some(wanted) = Wanted::new(&phone.tree, id) else {
+                    continue;
+                };
+                let start = std::time::Instant::now();
+                let found = find(&mut afc, &wanted).await.unwrap().is_some();
+                times.push(start.elapsed().as_micros());
+                let video = phone.tree[id].kind == Kind::Video;
+                counts[usize::from(video)][usize::from(found)] += 1;
+            }
+            times.sort_unstable();
+            println!("photos without and with a picture: {:?}", counts[0]);
+            println!("videos without and with a picture: {:?}", counts[1]);
+            let (middle, worst) = (times[times.len() / 2], times[times.len() - 1]);
+            println!("middle {middle} us, worst {worst} us");
+        });
     }
 
     /// With an iPhone: cargo test --release -- --ignored --nocapture real_iphone

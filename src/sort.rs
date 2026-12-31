@@ -10,9 +10,9 @@ use crate::{
     tree::{Kind, Notice, Phone, Source, Tree},
 };
 
-const MEDIA: &str = "/private/var/mobile/Media";
+pub const MEDIA: &str = "/private/var/mobile/Media";
 const COPIES: &str = "/private/var/mobile/Media/PhotoData/CPL/storage/";
-const CAMERA: &str = "/private/var/mobile/Media/DCIM/";
+pub const CAMERA: &str = "/private/var/mobile/Media/DCIM/";
 pub const STUCK: &str = "Deleted cache not removed";
 pub const LIVE: &str = "Live Photos (video part)";
 pub const UNKNOWN: &str = "Unidentified app";
