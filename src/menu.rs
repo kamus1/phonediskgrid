@@ -33,6 +33,11 @@ pub struct Outside {
 
 /// What would be deleted with `id`, that can be the app around it, or why it cannot be from here.
 pub fn deletable(phone: &Phone, id: Id, outside: &Outside) -> Result<(Id, Doomed), &'static str> {
+    if phone.source == Source::Android {
+        return Err(
+            "This program does not delete from Android phones yet. The card says how to do it on the phone.",
+        );
+    }
     let tree = &phone.tree;
     let app = tree.app(id);
     let photo = Wanted::new(tree, id);

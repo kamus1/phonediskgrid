@@ -12,28 +12,28 @@ use chrono::{Local, NaiveDateTime, TimeZone};
 
 use crate::sort::is_video;
 
-const SHORT: Duration = Duration::from_secs(10);
+pub const SHORT: Duration = Duration::from_secs(10);
 /// Deleting a big video, or asking for all that there is.
-const LONG: Duration = Duration::from_secs(60);
+pub const LONG: Duration = Duration::from_secs(60);
 /// The iPhone takes a moment to show its photos after opening a session.
 const READY_WAIT: Duration = Duration::from_secs(20);
 /// In seconds: each one rounds the dates in its own way.
 const SAME_MOMENT: i64 = 2;
 
-const WHO: u16 = 0x1001;
-const STORES: u16 = 0x1004;
-const LIST: u16 = 0x1007;
-const ABOUT: u16 = 0x1008;
+pub const WHO: u16 = 0x1001;
+pub const STORES: u16 = 0x1004;
+pub const LIST: u16 = 0x1007;
+pub const ABOUT: u16 = 0x1008;
 const DELETE: u16 = 0x100b;
 
-const OK: u16 = 0x2001;
-const FOLDER: u16 = 0x3001;
+pub const OK: u16 = 0x2001;
+pub const FOLDER: u16 = 0x3001;
 /// Instead of a folder, what is outside of all of them.
-const TOP: u32 = u32::MAX;
+pub const TOP: u32 = u32::MAX;
 
-/// Asks something to the iPhone, by its number and with what it is about. What comes back is its answer, and the
+/// Asks something to the phone, by its number and with what it is about. What comes back is its answer, and the
 /// data that came with it.
-trait Ask {
+pub trait Ask {
     fn ask(&mut self, what: u16, about: &[u32], wait: Duration) -> Result<(u16, Vec<u8>), String>;
 }
 
@@ -77,15 +77,15 @@ pub fn taken(head: &[u8]) -> Vec<i64> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thing {
     handle: u32,
-    format: u16,
-    size: u64,
-    name: String,
+    pub format: u16,
+    pub size: u64,
+    pub name: String,
     /// When it was taken and when it was changed, in seconds.
-    dates: [Option<i64>; 2],
+    pub dates: [Option<i64>; 2],
 }
 
 impl Thing {
-    fn read(handle: u32, data: &[u8]) -> Option<Self> {
+    pub fn read(handle: u32, data: &[u8]) -> Option<Self> {
         let format = u16::from_le_bytes(data.get(4..6)?.try_into().ok()?);
         let size = u32::from_le_bytes(data.get(8..12)?.try_into().ok()?).into();
         let mut rest = data.get(52..)?;
@@ -94,13 +94,13 @@ impl Thing {
             format,
             size,
             name: words(&mut rest)?,
-            dates: [(); 2].map(|()| moment(words(&mut rest)?.get(..15)?, "%Y%m%dT%H%M%S")),
+            dates: [(); 2].map(|()| saved(&words(&mut rest)?)),
         })
     }
 }
 
 /// The next words: how many letters, and then the letters.
-fn words(rest: &mut &[u8]) -> Option<String> {
+pub fn words(rest: &mut &[u8]) -> Option<String> {
     let (&long, after) = rest.split_first()?;
     let (bytes, after) = after.split_at_checked(usize::from(long) * 2)?;
     *rest = after;
@@ -143,6 +143,11 @@ fn plain(udid: &str) -> String {
 fn moment(date: &str, shape: &str) -> Option<i64> {
     let date = NaiveDateTime::parse_from_str(date, shape).ok()?;
     Some(Local.from_local_datetime(&date).earliest()?.timestamp())
+}
+
+/// How the camera mode writes a date: 20261231T140255, and sometimes more after that.
+pub fn saved(date: &str) -> Option<i64> {
+    moment(date.get(..15)?, "%Y%m%dT%H%M%S")
 }
 
 fn months(at: i64) -> Option<String> {
@@ -321,10 +326,10 @@ pub fn rehearse(who: &Who, photo: &Sought, known: &mut Known) -> Result<(), Stri
 
 #[cfg(target_os = "linux")]
 #[path = "camera/linux.rs"]
-mod system;
+pub mod system;
 #[cfg(windows)]
 #[path = "camera/windows.rs"]
-mod system;
+pub mod system;
 
 pub const AVAILABLE: bool = cfg!(any(target_os = "linux", windows));
 

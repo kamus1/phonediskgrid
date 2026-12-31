@@ -1,4 +1,4 @@
-//! What a photo or a video looks like. The iPhone keeps a small picture of each one, already as a JPEG.
+//! What a photo or a video looks like. The phone keeps a small picture of each one, already as a JPEG.
 
 use std::{
     cell::{Cell, RefCell},
@@ -18,7 +18,7 @@ use tokio::{sync::Notify, time::sleep};
 use crate::{
     phone::{Redraw, info, list, open},
     sort::{CAMERA, MEDIA, is_video},
-    tree::{Id, Tree},
+    tree::{Id, Kind, Tree},
 };
 
 const THUMBNAILS: &str = "/PhotoData/Thumbnails/V2";
@@ -28,7 +28,7 @@ const MOST: usize = 80;
 /// A file of the camera roll. With its size and its date, to know that it is the same one.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Wanted {
-    /// It starts inside of the folder `Media`.
+    /// On an iPhone, it starts inside of the folder `Media`. On an Android, with the name of the storage.
     pub path: String,
     pub size: u64,
     pub modified: u32,
@@ -41,7 +41,11 @@ impl Wanted {
             return None;
         }
         let place = tree.places(id).pop()?;
-        let path = place.starts_with(CAMERA).then(|| &place[MEDIA.len()..])?;
+        let path = if place.starts_with('/') {
+            place.starts_with(CAMERA).then(|| &place[MEDIA.len()..])?
+        } else {
+            matches!(n.kind, Kind::Photos | Kind::Video).then_some(&*place)?
+        };
         Some(Self {
             path: path.into(),
             size: n.size,
@@ -50,7 +54,7 @@ impl Wanted {
     }
 }
 
-/// Between the window and the thread that talks to the iPhone.
+/// Between the window and the thread that talks to the phone.
 #[derive(Default)]
 pub struct Desk {
     wanted: Mutex<Vec<Wanted>>,
@@ -72,7 +76,7 @@ impl Desk {
         }
     }
 
-    async fn next(&self) -> Wanted {
+    pub async fn next(&self) -> Wanted {
         loop {
             let first = lock(&self.wanted).first().cloned();
             match first {
@@ -90,6 +94,16 @@ impl Desk {
     #[cfg(test)]
     pub fn wanted(&self) -> Vec<Wanted> {
         lock(&self.wanted).clone()
+    }
+
+    #[cfg(test)]
+    pub fn want(&self, wanted: Wanted) {
+        self.ask(vec![wanted]);
+    }
+
+    #[cfg(test)]
+    pub fn found(&self) -> Vec<(Wanted, Option<ColorImage>)> {
+        lock(&self.found).drain(..).collect()
     }
 }
 
@@ -141,8 +155,8 @@ impl Album {
     pub fn get(&self, wanted: &Wanted) -> Picture {
         match self.known.borrow().get(wanted) {
             Some(Some(picture)) => Picture::Ready(picture.clone()),
-            Some(None) => Picture::Nothing("This iPhone has no picture of it."),
-            None if !self.plugged.get() => Picture::Nothing("Plug the iPhone in to see it."),
+            Some(None) => Picture::Nothing("This phone has no picture of it."),
+            None if !self.plugged.get() => Picture::Nothing("Plug the phone in to see it."),
             None => {
                 let mut missing = self.missing.borrow_mut();
                 if !missing.contains(wanted) {
@@ -218,7 +232,7 @@ pub async fn find(
     Ok(None)
 }
 
-fn decode(data: &[u8]) -> Option<ColorImage> {
+pub fn decode(data: &[u8]) -> Option<ColorImage> {
     let picture = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?;
     let picture = picture.to_rgb8();
     let size = [picture.width() as usize, picture.height() as usize];

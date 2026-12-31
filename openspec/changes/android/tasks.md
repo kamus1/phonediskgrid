@@ -1,0 +1,8 @@
+- [x] Find an Android phone on Linux and Windows, and say what to do when it does not show its files
+- [x] Read each folder in one go when the phone can, and file by file when it cannot, also files of more than 4 GB
+  - Android can give one folder, or everything in one huge answer: it goes folder by folder, to tell the progress too
+- [x] Photos, apps by name, other files and what cannot be seen, in the same window as an iPhone
+- [x] Pictures of the photos
+  - Not of the videos: in its source code, Android does not give one to the computer
+- [x] Tests with a made-up Android: without the fast way, with broken answers and unplugged halfway
+- [ ] By hand, with a real Android phone, on Linux and on Windows

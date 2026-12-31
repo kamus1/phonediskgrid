@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod advice;
+mod android;
 mod app;
 mod branch;
 mod camera;
@@ -10,6 +11,7 @@ mod list;
 mod map;
 mod menu;
 mod models;
+mod mtp;
 mod phone;
 mod pictures;
 mod report;

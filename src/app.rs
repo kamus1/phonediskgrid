@@ -1,4 +1,4 @@
-//! The window: the iPhone and what is being done with it, and what takes up its space.
+//! The window: the phone and what is being done with it, and what takes up its space.
 
 use std::{path::PathBuf, rc::Rc, sync::mpsc};
 
@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use crate::{
     menu::Outside,
+    mtp,
     phone::{Cable, Doomed, Found, Job, Link, Order, What},
     pictures::Album,
     theme::{Palette, strong, text},
@@ -156,7 +157,7 @@ impl App {
                     ui.label(muted(&v.phone.about));
                     ui.add_space(4.0);
                     let words = match v.phone.source {
-                        Source::Cable => "Over the cable",
+                        Source::Cable | Source::Android => "Over the cable",
                         Source::Report => "Full report",
                         Source::Example => "Made-up data",
                     };
@@ -180,11 +181,14 @@ impl App {
                     ui.label(muted(&words));
                     return;
                 }
-                let r = button(ui, "Full report", false, p);
-                let menu = egui::Popup::menu(&r)
-                    .gap(6.0)
-                    .align(egui::RectAlign::BOTTOM_END);
-                menu.show(|ui| ask = self.report_menu(ui, now, p));
+                // Only iPhones have one.
+                if (self.viewer.as_ref()).is_none_or(|v| v.phone.source != Source::Android) {
+                    let r = button(ui, "Full report", false, p);
+                    let menu = egui::Popup::menu(&r)
+                        .gap(6.0)
+                        .align(egui::RectAlign::BOTTOM_END);
+                    menu.show(|ui| ask = self.report_menu(ui, now, p));
+                }
                 if now.cable == Cable::Ready && button(ui, "Scan again", false, p).clicked() {
                     ask = Some(Ask::Scan);
                 }
@@ -255,7 +259,7 @@ impl App {
             let (title, words) = match &now.job {
                 Some(job) => {
                     let name = match job {
-                        Job::Apps | Job::Files { .. } => "Reading your iPhone…",
+                        Job::Apps | Job::Files { .. } => "Reading your phone…",
                         _ => "Opening the report…",
                     };
                     (name, told(job).0)
@@ -361,7 +365,7 @@ impl App {
     }
 }
 
-/// A picture of what the thread of the iPhone is doing, for one frame.
+/// A picture of what the thread of the phone is doing, for one frame.
 struct Now {
     cable: Cable,
     /// Looking for reports is not told: nobody waits for it.
@@ -436,7 +440,7 @@ fn state(cable: &Cable) -> (&'static str, String) {
     let (title, words) = match cable {
         Cable::Searching | Cable::Connecting => ("Connecting…", ""),
         Cable::NoService => (
-            "Apple's USB service is missing",
+            "An iPhone needs Apple's USB service",
             if cfg!(windows) {
                 "Install \"Apple Devices\" from the Microsoft Store. If you already have it, open it."
             } else if cfg!(target_os = "linux") {
@@ -446,8 +450,13 @@ fn state(cable: &Cable) -> (&'static str, String) {
             },
         ),
         Cable::Unplugged => (
-            "Plug the iPhone in with the cable",
+            "Plug the phone in with the cable",
             "Unlock it so that the computer can see it.",
+        ),
+        Cable::Transfer => (
+            "Choose \"File transfer\" on the phone",
+            "Unlock it, pull down the notifications, tap the one about USB and choose \"File transfer\". If it \
+             asks to allow access to its data, tap \"Allow\".",
         ),
         Cable::Trust => (
             "Tap \"Trust\" on the iPhone",
@@ -461,10 +470,14 @@ fn state(cable: &Cable) -> (&'static str, String) {
             "The iPhone did not give permission",
             "Unplug it, plug it in again and tap \"Trust\".",
         ),
-        Cable::Ready => ("The iPhone is ready", ""),
-        Cable::Failed(e) => return ("Could not connect to the iPhone", e.clone()),
+        Cable::Ready => ("The phone is ready", ""),
+        Cable::Failed(e) => return ("Could not connect to the phone", e.clone()),
     };
-    (title, words.into())
+    let mut words = words.to_owned();
+    if mtp::AVAILABLE && matches!(cable, Cable::NoService | Cable::Unplugged) {
+        words += "\nOn an Android phone, also choose \"File transfer\" in its USB notification.";
+    }
+    (title, words)
 }
 
 /// The words for a job, and how far it is when that is known.
@@ -489,7 +502,7 @@ fn told(job: &Job) -> (String, Option<f32>) {
     }
 }
 
-/// An iPhone whose blocks light up while it is being read.
+/// A phone whose blocks light up while it is being read.
 fn picture(ui: &mut Ui, now: &Now, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(84.0, 150.0), Sense::hover());
     let busy = now.job.is_some();

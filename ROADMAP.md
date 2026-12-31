@@ -7,7 +7,7 @@ What comes next, in order. Each one is a change of its own. The first version is
 3. ✅ **List.** Folders that open in place, with columns for size, share, files and date, sorted by any of them.
 4. ✅ **Photo and video viewer.** See which photo or video it is before deciding.
 5. **Delete from the program.** Only if it leaves the Photos app in order. Ready on Linux; on Windows it is being tried. On Mac, only apps for now.
-6. **Android.** The same map for an Android phone.
+6. **Android.** The same map for an Android phone, on Windows and Linux. Written, but not tried with a real phone yet. Deleting would come after that.
 7. **Download page.** The first version, ready to download.
 
 After the first version:

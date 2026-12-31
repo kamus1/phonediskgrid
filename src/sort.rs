@@ -576,7 +576,7 @@ fn extension(name: &str) -> String {
 }
 
 pub fn is_video(name: &str) -> bool {
-    let video = ["mov", "mp4", "m4v", "3gp", "avi", "mkv"];
+    let video = ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "webm"];
     video.contains(&extension(name).as_str())
 }
 

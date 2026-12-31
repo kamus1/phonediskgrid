@@ -1,4 +1,4 @@
-//! Where on the iPhone each thing can be deleted, and what goes away with it.
+//! Where on the phone each thing can be deleted, and what goes away with it.
 
 use crate::{
     sort::{LIVE, STUCK, UNKNOWN},
@@ -7,7 +7,7 @@ use crate::{
 
 #[derive(Debug, PartialEq)]
 pub struct Step {
-    /// Where to go on the iPhone. Empty when there is nowhere to go.
+    /// Where to go on the phone. Empty when there is nowhere to go.
     pub route: String,
     pub words: &'static str,
 }
@@ -21,6 +21,9 @@ pub fn how_to_delete(phone: &Phone, id: Id) -> Vec<Step> {
     let Some(&group) = path.get(1) else {
         return vec![];
     };
+    if phone.source == Source::Android {
+        return android(tree[group].kind, name(2));
+    }
     match tree[group].kind {
         Kind::Photos | Kind::Video => photos(name(2)),
         Kind::Apps => apps(name(2), name(3)),
@@ -131,6 +134,45 @@ fn apps(app: &str, part: &str) -> Vec<Step> {
     vec![inside, settings(all)]
 }
 
+/// The names in the settings change with who made the phone, but not by much.
+fn android(group: Kind, app: &str) -> Vec<Step> {
+    match group {
+        Kind::Photos | Kind::Video => vec![only(
+            "Delete it in the app where you see your photos, and empty its bin too: until then, it still \
+             takes its space. If they are synced with the cloud, it can be deleted from there too.",
+        )],
+        Kind::Apps if app.is_empty() => vec![step(
+            &["Settings", "Apps"],
+            "Tap an app to see how much it takes, and to uninstall it.",
+        )],
+        Kind::Apps => {
+            let inside = if app.starts_with("WhatsApp") {
+                step(
+                    &[app, "Settings", "Storage and data", "Manage storage"],
+                    "Choose what to delete, chat by chat.",
+                )
+            } else {
+                step(
+                    &[app],
+                    "Some apps can clear their downloads in their own settings.",
+                )
+            };
+            let all = "Clear cache only removes what the app can make again. Clear storage or data removes \
+                       everything that it has, and its sessions.";
+            vec![inside, step(&["Settings", "Apps", app, "Storage"], all)]
+        }
+        Kind::Rest => vec![step(
+            &["Settings", "Storage"],
+            "The phone says there how much the apps and the system take. An app is uninstalled in \
+             Settings › Apps.",
+        )],
+        _ => vec![step(
+            &["Files"],
+            "Delete it in the app of files of the phone. If you do not know what it is, an app could need it.",
+        )],
+    }
+}
+
 fn step(route: &[&str], words: &'static str) -> Step {
     Step {
         route: route.join(" › "),
@@ -184,5 +226,31 @@ mod tests {
         assert!(routes(&["System Data", STUCK]).is_empty());
         assert!(routes(&["iOS"]).is_empty());
         assert_eq!(routes(&["Other files", "Voice memos"]), ["Voice Memos"]);
+    }
+
+    #[test]
+    fn an_android_has_its_own_ways() {
+        use crate::android::{APPS, HIDDEN, tests};
+        let phone = tests::scanned(&tests::typical());
+        let routes = |names: &[&str]| {
+            let steps = how_to_delete(&phone, tests::find(&phone, names));
+            assert!(
+                steps
+                    .iter()
+                    .all(|s| !s.words.contains("iP") && !s.words.contains("iOS"))
+            );
+            steps.into_iter().map(|s| s.route).collect::<Vec<_>>()
+        };
+        assert_eq!(routes(&["Photos and videos", "Videos"]), [""]);
+        assert_eq!(routes(&[APPS]), ["Settings › Apps"]);
+        assert_eq!(
+            routes(&[APPS, "WhatsApp", "Media"]),
+            [
+                "WhatsApp › Settings › Storage and data › Manage storage",
+                "Settings › Apps › WhatsApp › Storage"
+            ]
+        );
+        assert_eq!(routes(&["Other files", "loose.zip"]), ["Files"]);
+        assert_eq!(routes(&[HIDDEN]), ["Settings › Storage"]);
     }
 }

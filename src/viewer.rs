@@ -83,7 +83,7 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// It opens the way it was being used `before`, and in the same place if it is the same iPhone.
+    /// It opens the way it was being used `before`, and in the same place if it is the same phone.
     pub fn new(phone: Phone, album: Rc<Album>, before: Option<&Self>) -> Self {
         let mut me = Self {
             phone,
@@ -580,6 +580,16 @@ impl Viewer {
                 Some(button),
             );
         }
+        if self.phone.source == Source::Android {
+            card(
+                ui,
+                "What is in the grey block?",
+                "Android does not let a computer see the apps, what they keep for themselves, or the \
+                 system. The grey block is the used space that is left without the files that it does \
+                 show, so this program cannot tell what is inside.",
+                None,
+            );
+        }
         for notice in &self.phone.notices {
             match notice {
                 Notice::Copies { size } => card(
@@ -767,7 +777,11 @@ impl Viewer {
             let now = ui.input(|i| i.time);
             let fresh = self.copied.is_some_and(|at| now - at < COPIED_SECONDS);
             ui.horizontal(|ui| {
-                ui.label(title("Where it is on the iPhone"));
+                ui.label(title(if self.phone.source == Source::Android {
+                    "Where it is on the phone"
+                } else {
+                    "Where it is on the iPhone"
+                }));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let name = if fresh { "Copied" } else { "Copy" };
                     if widgets::small_button(ui, name, p).clicked() {
@@ -1039,7 +1053,7 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     let n = &tree[id];
     ui.set_max_width(320.0);
     ui.spacing_mut().item_spacing.y = 3.0;
-    // Without the iPhone it is enough to say it in the card.
+    // Without the phone it is enough to say it in the card.
     if let Some(wanted) = Wanted::new(tree, id)
         && let picture @ (Picture::Ready(_) | Picture::Waiting) = album.get(&wanted)
     {

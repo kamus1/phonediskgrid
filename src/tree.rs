@@ -246,7 +246,7 @@ impl Tree {
         }
     }
 
-    /// Where it is on the iPhone. What is shown as one can be in several folders, or in none.
+    /// Where it is on the phone. What is shown as one can be in several folders, or in none.
     pub fn places(&self, id: Id) -> Vec<String> {
         let mut inside = String::new();
         for &up in self.path(id).iter().rev() {
@@ -364,6 +364,8 @@ pub fn count_text(n: u32) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     Cable,
+    /// Over the cable too, but file by file.
+    Android,
     Report,
     Example,
 }

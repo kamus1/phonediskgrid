@@ -14,9 +14,9 @@ use windows::{
     core::{Error, GUID, HRESULT, Interface, PCWSTR, PWSTR, w},
 };
 
-use super::{ABOUT, Ask, LIST, STORES, WHO, Who, is_it};
+use super::{Ask, DELETE, OK, Who, is_it};
 
-const APPLE: &str = "vid_05ac";
+pub const APPLE: &str = "vid_05ac";
 const PIECE: u32 = 256 * 1024;
 /// When it does not know how much is coming.
 const UNKNOWN: u32 = u32::MAX;
@@ -65,6 +65,19 @@ pub fn open(who: &Who) -> Result<Phone, String> {
         }
     }
     Err(problem)
+}
+
+/// The names that Windows gives to the phones and cameras that are plugged in.
+pub fn list() -> Result<Vec<String>, String> {
+    let _com = Com::start();
+    devices().map_err(words)
+}
+
+/// The one with that name.
+pub fn reach(id: &str) -> Result<Phone, String> {
+    let com = Com::start();
+    let device = connect(id).map_err(words)?;
+    Ok(Phone { device, _com: com })
 }
 
 fn words(e: Error) -> String {
@@ -174,7 +187,7 @@ fn question(
     what: u16,
     about: &[u32],
 ) -> windows::core::Result<(u16, Vec<u8>)> {
-    let brings = matches!(what, WHO | STORES | LIST | ABOUT);
+    let brings = what != DELETE;
     let how = if brings {
         &WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITH_DATA_TO_READ
     } else {
@@ -205,7 +218,11 @@ fn question(
     let done = order(device, &WPD_COMMAND_MTP_EXT_END_DATA_TRANSFER, |o| unsafe {
         o.SetStringValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT, turn)
     })?;
-    Ok((answer(&done)?, data?))
+    match answer(&done)? {
+        OK => Ok((OK, data?)),
+        // Nothing comes with a no.
+        other => Ok((other, data.unwrap_or_default())),
+    }
 }
 
 impl Ask for IPortableDevice {

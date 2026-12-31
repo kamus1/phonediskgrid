@@ -272,7 +272,7 @@ fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
     h.run();
     h.get_by_label("100APPLE/IMG_0529V.MOV").click();
     h.run();
-    h.get_by_label("Plug the iPhone in to see it.");
+    h.get_by_label("Plug the phone in to see it.");
     shot(&mut h, "picture-unplugged-dark");
     assert!(desk.wanted().is_empty());
 
@@ -323,7 +323,7 @@ fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
     h.run_steps(3);
     desk.give(desk.wanted()[0].clone(), None);
     h.run();
-    h.get_by_label("This iPhone has no picture of it.");
+    h.get_by_label("This phone has no picture of it.");
 }
 
 #[test]
@@ -332,13 +332,18 @@ fn every_state_of_the_cable_says_what_to_do() {
     for (cable, words, name) in [
         (
             Cable::NoService,
-            "Apple's USB service is missing",
+            "An iPhone needs Apple's USB service",
             "missing",
         ),
         (
             Cable::Unplugged,
-            "Plug the iPhone in with the cable",
+            "Plug the phone in with the cable",
             "unplugged",
+        ),
+        (
+            Cable::Transfer,
+            "Choose \"File transfer\" on the phone",
+            "transfer",
         ),
         (Cable::Trust, "Tap \"Trust\" on the iPhone", "trust"),
         (Cable::Locked, "Unlock the iPhone", "locked"),
@@ -349,7 +354,7 @@ fn every_state_of_the_cable_says_what_to_do() {
         ),
         (
             Cable::Failed("no".into()),
-            "Could not connect to the iPhone",
+            "Could not connect to the phone",
             "failed",
         ),
     ] {
@@ -377,7 +382,7 @@ fn it_scans_by_itself_and_opens_the_report_of_the_iphone() {
     };
     h.state_mut().link.status().job = Some(job);
     h.run_steps(20);
-    h.get_by_label("Reading your iPhone…");
+    h.get_by_label("Reading your phone…");
     h.get_by_label("8,210 files · 21.4 GB");
     shot(&mut h, "scanning-light");
 
@@ -876,6 +881,71 @@ fn pictures() {
     h.state_mut().link.status().cable = Cable::Unplugged;
     h.run();
     shot(&mut h, "small-start");
+}
+
+#[test]
+fn an_android_phone_is_shown_in_the_same_window() {
+    use crate::android::{APPS, HIDDEN, tests};
+    let phone = tests::typical();
+    let (mut h, mut orders) = window(Theme::Dark, NORMAL, Some(tests::scanned(&phone)));
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.run();
+    while orders.try_recv().is_ok() {}
+    h.get_by_label("Ana's phone");
+    h.get_by_label("Google Pixel 8 · Android");
+    h.get_by_label("What is in the grey block?");
+    // The report is only of iPhones.
+    assert!(h.query_by_label("Full report").is_none());
+    assert!(h.query_by_label("Get the full report").is_none());
+    h.get_by_label("Scan again");
+    shot(&mut h, "android-dark");
+
+    // Nothing can be deleted, and it says why.
+    let why = "This program does not delete from Android phones yet. The card says how to do it on the phone.";
+    for name in [APPS, HIDDEN, "Photos and videos"] {
+        options(&mut h, name);
+        h.get_by_label(why);
+        h.get_by_label("Delete, not available");
+        h.key_press(Key::Escape);
+        h.run();
+    }
+    h.get_all_by_label(APPS).next().unwrap().click();
+    h.run();
+    options(&mut h, "WhatsApp");
+    h.get_by_label(why);
+    shot(&mut h, "android-menu-dark");
+    // One closes the menu, and the other goes back to the top.
+    for _ in 0..2 {
+        h.key_press(Key::Escape);
+        h.run();
+    }
+
+    // A photo has its picture, its path and how to delete it.
+    h.get_by_label("Biggest files").click();
+    h.run();
+    h.get_by_label("poster.jpg").click();
+    h.run();
+    h.get_by_label("Where it is on the phone");
+    h.get_by_label("Internal shared storage/Pictures/poster.jpg");
+    let desk = h.state().link.desk.clone();
+    let wanted = desk.wanted();
+    assert_eq!(
+        wanted[0].path,
+        "Internal shared storage/Pictures/poster.jpg"
+    );
+    let picture = ColorImage::filled([480, 360], Color32::from_rgb(90, 140, 120));
+    desk.give(wanted[0].clone(), Some(picture));
+    h.run();
+    assert!(h.get_all_by_label("Picture of poster.jpg").count() > 0);
+    shot(&mut h, "android-photo-dark");
+
+    // The list says files and not items.
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_by_label("List").click();
+    h.run();
+    h.get_by_label("Sort by files");
+    shot(&mut h, "android-list-dark");
 }
 
 /// Run by hand: cargo test --release -- --ignored --nocapture speed

@@ -3,36 +3,37 @@
 use std::time::Duration;
 
 use nusb::{
-    Endpoint, ErrorKind, Interface, MaybeFuture,
+    DeviceInfo, Endpoint, ErrorKind, Interface, MaybeFuture,
+    descriptors::InterfaceDescriptor,
     transfer::{Buffer, Bulk, Direction, In, Out, TransferError},
 };
 
 use super::{Ask, OK, Who, plain};
 
-const APPLE: u16 = 0x05ac;
+pub const APPLE: u16 = 0x05ac;
 /// What the USB rules say that a camera is.
-const CAMERA: (u8, u8, u8) = (6, 1, 1);
+pub const CAMERA: (u8, u8, u8) = (6, 1, 1);
 const PIECE: usize = 64 * 1024;
 
 const OPEN: u16 = 0x1002;
 const CLOSE: u16 = 0x1003;
 const ALREADY_OPEN: u16 = 0x201e;
 
-/// What goes to the iPhone and comes from it.
-trait Line {
+/// What goes to the phone and comes from it.
+pub trait Line {
     fn send(&mut self, data: &[u8]) -> Result<(), String>;
     fn receive(&mut self, wait: Duration) -> Result<Vec<u8>, String>;
 }
 
 /// From opening it to closing it, each question has its number.
-struct Session<L: Line> {
+pub struct Session<L: Line> {
     line: L,
     turn: u32,
     rest: Vec<u8>,
 }
 
 impl<L: Line> Session<L> {
-    fn open(line: L) -> Result<Self, String> {
+    pub fn open(line: L) -> Result<Self, String> {
         let mut me = Self {
             line,
             turn: 0,
@@ -47,7 +48,7 @@ impl<L: Line> Session<L> {
         if answer == OK {
             Ok(me)
         } else {
-            Err(format!("the camera mode did not start, {answer:#x}"))
+            Err(format!("it does not let it be read now, {answer:#x}"))
         }
     }
 
@@ -60,7 +61,7 @@ impl<L: Line> Session<L> {
                 let two = |i: usize| u16::from_le_bytes([head[i], head[i + 1]]);
                 let (size, kind, code, turn) = (four(0) as usize, two(4), two(6), four(8));
                 if size < 12 {
-                    return Err("the iPhone sent something that cannot be understood".into());
+                    return Err("it sent something that cannot be understood".into());
                 }
                 if self.rest.len() >= size {
                     let left = self.rest.split_off(size);
@@ -104,7 +105,7 @@ impl<L: Line> Drop for Session<L> {
     }
 }
 
-struct Usb {
+pub struct Usb {
     out: Endpoint<Bulk, Out>,
     back: Endpoint<Bulk, In>,
     _interface: Interface,
@@ -118,29 +119,35 @@ pub fn open(who: &Who) -> Result<impl Ask, String> {
     Ok(session)
 }
 
-fn plug(udid: &str) -> Result<Usb, String> {
-    let words = |e: nusb::Error| match e.kind() {
+fn trouble(e: nusb::Error) -> String {
+    match e.kind() {
         ErrorKind::Busy => {
-            "another program is using its camera mode. Eject it in the file manager and try again"
-                .into()
+            "another program is using it. Eject it in the file manager and try again".into()
         }
-        ErrorKind::PermissionDenied => "this computer does not let the camera mode be used".into(),
+        ErrorKind::PermissionDenied => "this computer does not let this program use it".into(),
         _ => e.to_string(),
-    };
-    let mut all = nusb::list_devices().wait().map_err(words)?;
+    }
+}
+
+fn plug(udid: &str) -> Result<Usb, String> {
+    let mut all = nusb::list_devices().wait().map_err(trouble)?;
     let phone = all
         .find(|d| {
             let serial = d.serial_number().map(plain);
             d.vendor_id() == APPLE && serial == Some(plain(udid))
         })
         .ok_or("the iPhone is not plugged in")?;
-    let phone = phone.open().wait().map_err(words)?;
-    let missing = "it does not have a camera mode now";
+    claim(&phone, |i| {
+        (i.class(), i.subclass(), i.protocol()) == CAMERA
+    })
+}
+
+/// Takes the part of a phone that `is` the one, to speak with it.
+pub fn claim(phone: &DeviceInfo, is: impl Fn(&InterfaceDescriptor) -> bool) -> Result<Usb, String> {
+    let phone = phone.open().wait().map_err(trouble)?;
+    let missing = "it does not have that mode now";
     let setup = phone.active_configuration().map_err(|_| missing)?;
-    let camera = setup
-        .interface_alt_settings()
-        .find(|i| (i.class(), i.subclass(), i.protocol()) == CAMERA)
-        .ok_or(missing)?;
+    let camera = setup.interface_alt_settings().find(is).ok_or(missing)?;
     let bulk = |way: Direction| {
         let mut all = camera.endpoints();
         let found = all.find(|e| {
@@ -150,10 +157,10 @@ fn plug(udid: &str) -> Result<Usb, String> {
     };
     let (out, back) = (bulk(Direction::Out)?, bulk(Direction::In)?);
     let number = camera.interface_number();
-    let interface = phone.claim_interface(number).wait().map_err(words)?;
+    let interface = phone.claim_interface(number).wait().map_err(trouble)?;
     Ok(Usb {
-        out: interface.endpoint(out).map_err(words)?,
-        back: interface.endpoint(back).map_err(words)?,
+        out: interface.endpoint(out).map_err(trouble)?,
+        back: interface.endpoint(back).map_err(trouble)?,
         _interface: interface,
     })
 }

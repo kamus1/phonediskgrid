@@ -1,5 +1,8 @@
-//! Talks to the iPhone over the cable. It only reads, except to delete the app or the photo that the window asks for.
+//! Talks to the phone over the cable. It only reads, except to delete the app or the photo of an iPhone that the window
+//! asks for.
 //! It lives in its own thread; the window sees its `Status` and sends it an `Order`.
+
+mod android;
 
 use std::{
     collections::HashMap,
@@ -32,7 +35,7 @@ use tokio::{
 use crate::{
     camera,
     colors::{Colors, main_color},
-    models,
+    models, mtp,
     pictures::{self, Desk, Wanted, still},
     report::{Reader, when},
     sort::{AppSize, Details, Media, from_cable, is_uuid, is_video, shown_name},
@@ -84,6 +87,8 @@ pub enum Cable {
     Trust,
     Locked,
     Denied,
+    /// An Android phone that does not show its files until somebody chooses "File transfer" on it.
+    Transfer,
     Ready,
     Failed(String),
 }
@@ -294,6 +299,7 @@ impl Hands {
     async fn watch(self, mut orders: UnboundedReceiver<Order>) {
         // An iPhone that said no is not asked again until it is plugged in again.
         let mut refused = None;
+        let mut androids = android::Androids::new(mtp::plugged, mtp::open);
         loop {
             match plugged().await {
                 Err(_) => {
@@ -305,15 +311,17 @@ impl Hands {
                         && folders
                             .iter()
                             .any(|f| std::path::Path::new(f).join("usbmuxd").exists());
-                    self.cable(if installed {
+                    let alone = if installed {
                         Cable::Unplugged
                     } else {
                         Cable::NoService
-                    });
+                    };
+                    self.android(alone, &mut androids, &mut orders).await;
                 }
                 Ok(None) => {
                     refused = None;
-                    self.cable(Cable::Unplugged);
+                    self.android(Cable::Unplugged, &mut androids, &mut orders)
+                        .await;
                 }
                 Ok(Some(d)) if refused == Some(d.device_id) => {}
                 Ok(Some(d)) => match self.connect(&d).await {
@@ -335,14 +343,19 @@ impl Hands {
         }
     }
 
-    /// Opens a session, asking for permission if this computer does not have it.
-    async fn connect(&self, d: &UsbmuxdDevice) -> Result<UsbmuxdProvider, IdeviceError> {
+    /// Only at first: what is wrong stays in sight while it tries again.
+    fn connecting(&self) {
         if matches!(
             lock(&self.status).cable,
             Cable::Searching | Cable::Unplugged | Cable::NoService
         ) {
             self.cable(Cable::Connecting);
         }
+    }
+
+    /// Opens a session, asking for permission if this computer does not have it.
+    async fn connect(&self, d: &UsbmuxdDevice) -> Result<UsbmuxdProvider, IdeviceError> {
+        self.connecting();
         let address = UsbmuxdAddr::from_env_var()?;
         let provider = d.to_provider(address.clone(), "phonediskgrid");
         if let Ok(key) = patiently!(provider.get_pairing_file()) {
