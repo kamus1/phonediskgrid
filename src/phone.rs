@@ -1761,8 +1761,9 @@ mod tests {
         let (link, phone) = real_phone();
         let videos = phone.tree.biggest(ROOT, 2000).into_iter();
         let videos = videos.filter_map(|id| Wanted::new(&phone.tree, id));
-        let from = std::env::var("SKIP").map_or(0, |s| s.parse().unwrap());
-        let videos = videos.filter(|w| is_video(&w.path)).skip(from).take(6);
+        let number = |name, other| std::env::var(name).map_or(other, |s| s.parse().unwrap());
+        let (from, take) = (number("SKIP", 0), number("TAKE", 6));
+        let videos = videos.filter(|w| is_video(&w.path)).skip(from).take(take);
         'videos: for w in videos {
             // How quick it is read, and how quick it is understood.
             let reader = || Reader::new(link.desk.parts.clone(), w.clone(), Arc::default());

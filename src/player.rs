@@ -20,6 +20,9 @@ const SOUND: f64 = 0.3;
 /// A picture that comes later than this is passed by, but one of them is shown from time to time.
 const LATE: f64 = 0.06;
 const SHOWN_EVERY: Duration = Duration::from_millis(200);
+/// If it stops for longer than this in some seconds, this computer cannot follow it.
+const STOPPED: f64 = 0.3;
+const SOME_SECONDS: f64 = 6.0;
 
 /// Which moment of the video is being seen.
 struct Clock {
@@ -274,6 +277,8 @@ fn understand(
     }
 
     let mut shown = Instant::now();
+    // When it was looked at, and which moment of the video it was.
+    let mut pace: Option<(Instant, f64)> = None;
     loop {
         let late = {
             let mut state = shared.lock();
@@ -291,7 +296,12 @@ fn understand(
                 if !state.end && (many < PICTURES || !enough && many < PICTURES * 4) {
                     break;
                 }
+                // It waits because there is enough: that is not being slow.
+                let start = Instant::now();
                 state = shared.wait(state);
+                if let Some((since, _)) = &mut pace {
+                    *since += start.elapsed();
+                }
             }
             if let Some(at) = state.go.take() {
                 state.turn += 1;
@@ -301,10 +311,26 @@ fn understand(
                 state.clock.set(at, false);
                 state.clock.limit = at;
                 drop(state);
+                pace = None;
                 if !film.go(at) {
                     return None;
                 }
                 continue;
+            }
+            let now = state.clock.now();
+            pace = pace.filter(|_| state.playing && !state.fresh);
+            match pace {
+                Some((since, at)) => {
+                    let gone = since.elapsed().as_secs_f64();
+                    if gone - (now - at) > STOPPED {
+                        film.hurry();
+                    }
+                    pace = pace.filter(|_| gone < SOME_SECONDS);
+                }
+                None if state.playing && state.clock.since.is_some() => {
+                    pace = Some((Instant::now(), now));
+                }
+                None => {}
             }
             if state.playing && shown.elapsed() < SHOWN_EVERY && !state.fresh {
                 state.clock.now() - LATE

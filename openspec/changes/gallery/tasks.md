@@ -6,12 +6,15 @@
   - Did not work: trusting the name. Some photos that say `.png` are not.
 - [x] Videos are played with their sound, and can be stopped and moved
   - Did not work: the usual brightness for the videos with more light. The iPhone shows them darker, and now it is the same.
-  - Did not work: one thread for each processor. It took twice the memory and it was not faster.
+  - Did not work: one thread for each processor in every video. It took twice the memory and it was not faster. Only
+    the 4K videos with 60 pictures a second need it.
 - [x] The gallery: keys, arrows, row of small pictures, order, delete and leave
 - [x] With the real phones: the big picture is the same as the small one, and long videos play without stopping
   - Eight videos of an iPhone, up to 8.4 GB, appear in less than half a second and are 0.05 s behind at most
-- [ ] The two videos of 60 pictures a second do not lose pictures on the iPhone: about 37 are seen, up to 1.1 s behind the sound
-  - Did not work: changing the colours with several threads. 65 pictures a second instead of 64.
+- [x] The 4K videos with 60 pictures a second play at their speed, and a slower computer plays half of the pictures
+  - Before, 41 pictures a second were understood, and everything stopped for up to 1.1 s in 4 s. Now it is 60
+  - Did not work: a made-up video to measure it. It is easier to understand than the real ones of an iPhone
+  - Did not work: passing by only the pictures that come late. The sound ran out first, and then nothing was late
 - [x] On Windows
   - Did not work: going on with the parts of a file that were asked for and are not needed any more. A video took seconds.
 - [x] By hand: it is comfortable, and its look is approved

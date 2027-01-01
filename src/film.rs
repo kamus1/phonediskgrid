@@ -47,6 +47,7 @@ struct Raw {
     tall: c_int,
     turn: [c_int; 4],
     clear: c_int,
+    bright: c_int,
     samples: c_int,
     at: f64,
 }
@@ -65,6 +66,7 @@ unsafe extern "C" {
     fn film_seconds(film: *const c_void) -> f64;
     fn film_has_sound(film: *const c_void) -> c_int;
     fn film_next(film: *mut c_void, piece: *mut Raw, late: f64) -> c_int;
+    fn film_hurry(film: *mut c_void);
     fn film_go(film: *mut c_void, at: f64) -> c_int;
     fn film_close(film: *mut c_void);
 }
@@ -84,6 +86,7 @@ extern "C" fn read(who: *mut c_void, at: i64, into: *mut u8, size: c_int) -> c_i
 pub struct Film {
     raw: *mut c_void,
     source: *mut Box<dyn Source>,
+    colors: Option<Colors>,
 }
 
 // It is used from one thread, that does not have to be the one that opened it.
@@ -97,7 +100,11 @@ impl Film {
         let source = Box::into_raw(Box::new(source));
         let (most, sound) = (most as c_int, sound.into());
         let raw = unsafe { film_open(read, source.cast(), size, name.as_ptr(), most, sound) };
-        let film = Self { raw, source };
+        let film = Self {
+            raw,
+            source,
+            colors: None,
+        };
         (!raw.is_null()).then_some(film)
     }
 
@@ -119,13 +126,21 @@ impl Film {
             tall: 0,
             turn: UPRIGHT,
             clear: 0,
+            bright: 0,
             samples: 0,
             at: 0.0,
         };
         // What it points at is there until the next call, and it is copied before.
         match unsafe { film_next(self.raw, &mut piece, late) } {
             0 => Some(Piece::End),
-            1 => Some(Piece::Picture(unsafe { still(&piece) })),
+            1 => {
+                if self.colors.as_ref().map_or(0, |c| c.kind) != piece.bright {
+                    self.colors = (piece.bright > 0).then(|| Colors::new(piece.bright));
+                }
+                Some(Piece::Picture(unsafe {
+                    still(&piece, self.colors.as_ref())
+                }))
+            }
             2 => {
                 let many = piece.samples as usize * 2;
                 let data = match many {
@@ -136,6 +151,11 @@ impl Film {
             }
             _ => None,
         }
+    }
+
+    /// For a computer that cannot follow it: fewer pictures from now on, if it has many.
+    pub fn hurry(&mut self) {
+        unsafe { film_hurry(self.raw) }
     }
 
     /// Goes on from another moment.
@@ -153,20 +173,95 @@ impl Drop for Film {
     }
 }
 
-unsafe fn still(piece: &Raw) -> Still {
-    let (wide, tall) = (piece.wide as usize, piece.tall as usize);
-    let mut pixels = Vec::with_capacity(wide * tall);
-    for y in 0..tall {
-        let line =
-            unsafe { slice::from_raw_parts(piece.data.add(y * piece.line as usize), wide * 4) };
-        let (line, _) = line.as_chunks::<4>();
-        pixels.extend(line.iter().map(|&[r, g, b, a]| {
-            if piece.clear == 0 {
-                Color32::from_rgb(r, g, b)
-            } else {
-                Color32::from_rgba_unmultiplied(r, g, b, a)
+/// Makes the colours of a video with more light than a screen fit in it. FFmpeg can do it too, but it takes longer than
+/// understanding the video.
+struct Colors {
+    kind: c_int,
+    /// What each value is in light, where 4096 is all of the screen, and back.
+    light: [i32; 256],
+    seen: Vec<u8>,
+}
+
+impl Colors {
+    fn new(kind: c_int) -> Self {
+        let light = |v: f64| {
+            if kind == 2 {
+                // 1 is a white paper.
+                let x = v.powf(1.0 / 78.84375);
+                let x = (x - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * x);
+                return x.powf(1.0 / 0.1593017578125) * 10000.0 / 203.0;
             }
-        }));
+            // As an iPhone makes the small pictures of its own videos: it was measured with them.
+            let scene = if v <= 0.5 {
+                v * v / 3.0
+            } else {
+                (((v - 0.55991073) / 0.17883277).exp() + 0.28466892) / 12.0
+            };
+            scene.powf(0.9)
+        };
+        // What is brighter than a third has to fit in the rest.
+        let fit = |x: f64| {
+            if x < 0.3 {
+                x
+            } else {
+                1.0 - 0.7 * ((0.3 - x) / 0.7).exp()
+            }
+        };
+        let seen = |x: f64| {
+            if x < 0.0031308 {
+                12.92 * x
+            } else {
+                1.055 * x.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        Self {
+            kind,
+            light: std::array::from_fn(|i| (fit(light(i as f64 / 255.0)) * 4096.0).round() as i32),
+            seen: (0..=4096)
+                .map(|i| (seen(f64::from(i) / 4096.0) * 255.0).round() as u8)
+                .collect(),
+        }
+    }
+
+    /// The greens and the reds of these videos are more intense than the ones of a screen.
+    fn fit(&self, [r, g, b]: [u8; 3]) -> Color32 {
+        let [r, g, b] = [r, g, b].map(|v| self.light[usize::from(v)]);
+        let seen = |x: i32| self.seen[(x >> 12).clamp(0, 4096) as usize];
+        Color32::from_rgb(
+            seen(6801 * r - 2407 * g - 298 * b),
+            seen(-510 * r + 4640 * g - 34 * b),
+            seen(-74 * r - 412 * g + 4582 * b),
+        )
+    }
+}
+
+unsafe fn still(piece: &Raw, colors: Option<&Colors>) -> Still {
+    let (wide, tall) = (piece.wide as usize, piece.tall as usize);
+    let (line, clear) = (piece.line as usize, piece.clear != 0);
+    let all = unsafe { slice::from_raw_parts(piece.data, line * (tall - 1) + wide * 4) };
+    let mut pixels = vec![Color32::BLACK; wide * tall];
+    let copy = |first: usize, rows: &mut [Color32]| {
+        for (y, out) in rows.chunks_mut(wide).enumerate() {
+            let (from, _) = all[(first + y) * line..][..wide * 4].as_chunks::<4>();
+            for (out, &[r, g, b, a]) in out.iter_mut().zip(from) {
+                *out = match colors {
+                    Some(colors) => colors.fit([r, g, b]),
+                    None if clear => Color32::from_rgba_unmultiplied(r, g, b, a),
+                    None => Color32::from_rgb(r, g, b),
+                };
+            }
+        }
+    };
+    if colors.is_some() {
+        // Between some threads: a video does not have much time for each picture.
+        let part = tall.div_ceil(4);
+        std::thread::scope(|s| {
+            for (i, rows) in pixels.chunks_mut(part * wide).enumerate() {
+                s.spawn(move || copy(i * part, rows));
+            }
+        });
+    } else {
+        copy(0, &mut pixels);
     }
     Still {
         image: ColorImage::new([wide, tall], pixels),
@@ -223,6 +318,7 @@ pub mod tests {
 
     pub const VIDEO: &[u8] = include_bytes!("../film/samples/video.mov");
     pub const TILES: &[u8] = include_bytes!("../film/samples/tiles.heic");
+    const QUICK: &[u8] = include_bytes!("../film/samples/quick.mp4");
     const TURNED: &[u8] = include_bytes!("../film/samples/turned.jpg");
     const SCREEN: &[u8] = include_bytes!("../film/samples/screen.png");
 
@@ -316,6 +412,41 @@ pub mod tests {
         };
         assert!((first() - 1.72).abs() < 0.03);
         assert!(film.go(0.0));
+    }
+
+    #[test]
+    fn in_a_hurry_it_has_half_of_the_pictures() {
+        let all = |hurry| {
+            let mut film = Film::open(Box::new(Bytes(QUICK)), "a.mp4", 1000, false).unwrap();
+            if hurry {
+                film.hurry();
+            }
+            let mut all = vec![];
+            while let Piece::Picture(still) = film.next(f64::MIN).unwrap() {
+                all.push(still.at);
+            }
+            all
+        };
+        assert_eq!(all(false).len(), 60);
+        let half = all(true);
+        assert!((28..=33).contains(&half.len()), "{}", half.len());
+        assert!(half.windows(2).all(|w| w[1] - w[0] < 0.04), "{half:?}");
+    }
+
+    #[test]
+    fn what_has_more_light_fits_in_a_screen() {
+        for kind in [1, 2] {
+            let colors = Colors::new(kind);
+            let grey: Vec<_> = (0..=255).map(|v| colors.fit([v; 3])).collect();
+            assert!(grey.is_sorted_by_key(|c| c.g()));
+            assert!(
+                grey.iter()
+                    .all(|c| c.r().abs_diff(c.g()) < 3 && c.b().abs_diff(c.g()) < 3)
+            );
+            assert!(grey[0].g() == 0 && grey[255].g() > 200);
+        }
+        // What an iPhone makes of a white paper in the sun.
+        assert!(Colors::new(1).fit([198; 3]).g().abs_diff(154) < 6);
     }
 
     #[test]

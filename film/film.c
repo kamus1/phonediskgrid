@@ -1,7 +1,6 @@
 /* What the window needs of FFmpeg: open a photo or a video that is read through `film_read`, and get its pictures
    and its sound one after another, ready to be shown and heard. */
 
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +27,8 @@ typedef struct {
     int turn[4];
     /* If a part of it is transparent. */
     int clear;
+    /* If it has more light than a screen: 1 as an iPhone saves it (HLG), 2 as others do (PQ). */
+    int bright;
     /* Of sound, for two ears. */
     int samples;
     double at;
@@ -51,10 +52,6 @@ typedef struct {
     unsigned room;
     int most, over;
     double from;
-    /* For videos with more light than a screen: what each value is in light, and back. */
-    int bright;
-    uint16_t light[256];
-    uint8_t seen[4097];
 } Film;
 
 static int more(void *me, uint8_t *into, int size) {
@@ -77,14 +74,26 @@ static int64_t go(void *me, int64_t to, int from) {
     return f->at = to;
 }
 
+/* How many pictures it has in a second. */
+static double rate(const AVStream *s) {
+    if (s->avg_frame_rate.num > 0 && s->avg_frame_rate.den > 0) return av_q2d(s->avg_frame_rate);
+    double seconds = s->duration > 0 ? s->duration * av_q2d(s->time_base) : 0;
+    return seconds > 0 ? s->nb_frames / seconds : 0;
+}
+
+/* Big and with many pictures: most computers have little time for each one. */
+static int heavy(const AVStream *s) {
+    return rate(s) * s->codecpar->width * s->codecpar->height > 40.0 * 3840 * 2160;
+}
+
 static AVCodecContext *start(const AVStream *s) {
     const AVCodec *codec = avcodec_find_decoder(s->codecpar->codec_id);
     AVCodecContext *c = codec ? avcodec_alloc_context3(codec) : NULL;
     if (!c) return NULL;
     c->pkt_timebase = s->time_base;
     c->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
-    /* With more, it takes twice the memory and it is not faster. */
-    c->thread_count = FFMIN(av_cpu_count() + 1, 6);
+    /* Each one needs its own memory: only the videos that need them have more. */
+    c->thread_count = FFMIN(av_cpu_count() + 1, heavy(s) ? 16 : 6);
     if (avcodec_parameters_to_context(c, s->codecpar) < 0 || avcodec_open2(c, codec, NULL) < 0)
         avcodec_free_context(&c);
     return c;
@@ -151,6 +160,8 @@ Film *film_open(film_read read, void *who, int64_t size, const char *name, int m
     }
     f->video = start(f->pictures);
     if (!f->video) goto no;
+    /* The pictures that no other one needs have a bit less detail: it is not seen. */
+    if (heavy(f->pictures)) f->video->skip_loop_filter = AVDISCARD_NONREF;
     for (unsigned i = 0; i < f->in->nb_streams; i++) {
         AVStream *s = f->in->streams[i];
         if (!f->tiles && s != f->pictures && s != f->sounds) s->discard = AVDISCARD_ALL;
@@ -203,44 +214,7 @@ static void turned(const Film *f, const AVFrame *frame, int turn[4]) {
     }
 }
 
-/* How much light a value is. */
-static double light(int kind, double v) {
-    if (kind == AVCOL_TRC_SMPTE2084) {
-        /* 1 is a white paper. */
-        double x = pow(v, 1 / 78.84375);
-        return pow(FFMAX(x - 0.8359375, 0) / (18.8515625 - 18.6875 * x), 1 / 0.1593017578125) * 10000 / 203;
-    }
-    /* As an iPhone makes the small pictures of its own videos: it was measured with them. */
-    return pow(v <= 0.5 ? v * v / 3 : (exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12, 0.9);
-}
-
-/* FFmpeg can do it too, but it takes longer than understanding the video. */
-static void dim(Film *f, AVFrame *to, int kind) {
-    if (f->bright != kind) {
-        f->bright = kind;
-        for (int i = 0; i < 256; i++) {
-            /* What is brighter than a third has to fit in the rest. */
-            double x = light(kind, i / 255.0), y = x < 0.3 ? x : 1 - 0.7 * exp((0.3 - x) / 0.7);
-            f->light[i] = (uint16_t)(y * 4096 + 0.5);
-        }
-        for (int i = 0; i <= 4096; i++) {
-            double x = i / 4096.0;
-            f->seen[i] = (uint8_t)((x < 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055) * 255 + 0.5);
-        }
-    }
-    for (int y = 0; y < to->height; y++) {
-        uint8_t *at = to->data[0] + y * to->linesize[0];
-        for (int x = 0; x < to->width; x++, at += 4) {
-            /* The greens and the reds of these videos are more intense than the ones of a screen. */
-            int r = f->light[at[0]], g = f->light[at[1]], b = f->light[at[2]];
-            at[0] = f->seen[av_clip((6801 * r - 2407 * g - 298 * b) >> 12, 0, 4096)];
-            at[1] = f->seen[av_clip((-510 * r + 4640 * g - 34 * b) >> 12, 0, 4096)];
-            at[2] = f->seen[av_clip((-74 * r - 412 * g + 4582 * b) >> 12, 0, 4096)];
-        }
-    }
-}
-
-/* In the size that is needed, and with the colours of a screen. */
+/* In the size that is needed. */
 static int show(Film *f, AVFrame *from, Piece *out) {
     int longest = FFMAX(from->width, from->height);
     double part = longest > f->most ? f->most / (double)longest : 1;
@@ -256,7 +230,7 @@ static int show(Film *f, AVFrame *from, Piece *out) {
     if (from->colorspace == AVCOL_SPC_UNSPECIFIED)
         from->colorspace = from->height >= 720 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
     if (av_frame_get_buffer(to, 0) < 0 || sws_scale_frame(f->scale, to, from) < 0) return -1;
-    if (from->color_trc == AVCOL_TRC_ARIB_STD_B67 || from->color_trc == AVCOL_TRC_SMPTE2084) dim(f, to, from->color_trc);
+    out->bright = from->color_trc == AVCOL_TRC_ARIB_STD_B67 ? 1 : from->color_trc == AVCOL_TRC_SMPTE2084 ? 2 : 0;
     const AVPixFmtDescriptor *about = av_pix_fmt_desc_get(from->format);
     out->data = to->data[0];
     out->line = to->linesize[0];
@@ -328,6 +302,13 @@ static int whole(Film *f, Piece *out) {
     return kind;
 }
 
+/* This computer cannot follow it. If it has many pictures, the ones that no other one needs are passed by: it is half of
+   them, and always the same ones, so it still moves well. */
+void film_hurry(Film *f) {
+    f->video->skip_loop_filter = AVDISCARD_NONREF;
+    if (rate(f->pictures) > 40) f->video->skip_frame = AVDISCARD_NONREF;
+}
+
 /* The next piece: END, PICTURE or SOUND. Less than 0 if there is something that cannot be understood. The pictures
    before `late` are passed by. */
 int film_next(Film *f, Piece *out, double late) {
@@ -342,7 +323,11 @@ int film_next(Film *f, Piece *out, double late) {
         if (video == 0) {
             out->at = moment(f, f->pictures, f->frame);
             /* After going to another moment, the ones before it are only needed to understand it. */
-            if (out->at + 0.001 < f->from || out->at < late) continue;
+            if (out->at + 0.001 < f->from) continue;
+            if (out->at < late) {
+                film_hurry(f);
+                continue;
+            }
             f->from = -1;
             return show(f, f->frame, out);
         }

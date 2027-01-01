@@ -41,6 +41,10 @@ what it needs to understand them, because many Windows computers do not have it 
 - **WHEN** the gallery moves to another one, or it is left
 - **THEN** the video and its sound stop
 
+#### Scenario: A computer that cannot follow it
+- **WHEN** a video has more pictures than the computer can show in time
+- **THEN** it goes on at its speed with fewer pictures, and its sound does not stop
+
 #### Scenario: It cannot be played
 - **WHEN** the phone is unplugged, or the video has something that the program does not understand
 - **THEN** its small picture stays, with one line that says why
