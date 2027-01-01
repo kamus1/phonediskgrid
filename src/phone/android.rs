@@ -15,7 +15,7 @@ use tokio::{
     time::sleep,
 };
 
-use super::{Cable, Hands, Job, LOOK_EVERY, Order, Which, lock};
+use super::{Cable, Doomed, Hands, Installed, Job, LOOK_EVERY, Order, What, Which, lock};
 use crate::{
     android::{NOT_NOW, scan},
     camera::Ask,
@@ -25,6 +25,16 @@ use crate::{
 
 /// Telling each file would take longer than reading it.
 const TELL_EVERY: Duration = Duration::from_millis(50);
+
+/// What is known of the phone that is being read.
+struct Served<'a, A> {
+    place: &'a Place,
+    this: &'a Which,
+    /// It says it itself, and not the computer: what is deleted has to be of the one that was read.
+    udid: String,
+    line: &'a Line<A>,
+    androids: &'a Androids<A>,
+}
 
 const UNPLUGGED: &str = "The phone was unplugged. Check the cable and try again.";
 
@@ -201,11 +211,19 @@ impl Hands {
         orders: &mut UnboundedReceiver<Order>,
     ) {
         while orders.try_recv().is_ok() {}
-        self.ready(this);
+        let serial = line.ask(|files| Ok(files.about.serial.clone())).await;
+        let phone = Served {
+            place,
+            this,
+            udid: format!("{} {}", place.who, serial.unwrap_or_default()),
+            line,
+            androids,
+        };
+        self.ready(this, &phone.udid);
         loop {
             let there = tokio::select! {
                 order = orders.recv() => match order {
-                    Some(order) => self.obey(order, place, this, line, androids).await,
+                    Some(order) => self.obey(order, &phone).await,
                     None => return,
                 },
                 wanted = self.desk.next() => {
@@ -232,14 +250,8 @@ impl Hands {
     }
 
     /// False if the phone is not there any more, or it does not show its files.
-    async fn obey<A: Ask + 'static>(
-        &self,
-        order: Order,
-        place: &Place,
-        this: &Which,
-        line: &Line<A>,
-        androids: &Androids<A>,
-    ) -> bool {
+    async fn obey<A: Ask + 'static>(&self, order: Order, phone: &Served<'_, A>) -> bool {
+        let Served { this, line, .. } = *phone;
         match order {
             Order::Scan => {}
             // There are no reports on an Android.
@@ -248,13 +260,7 @@ impl Hands {
                 self.done(Err("Plug the iPhone in to open its report.".into()));
                 return true;
             }
-            Order::Delete(doomed) => {
-                self.done(Err(format!(
-                    "{} was not deleted: this is not the iPhone that was read.",
-                    doomed.name
-                )));
-                return true;
-            }
+            Order::Delete(doomed) => return self.delete_file(doomed, phone).await,
         }
         self.job(Job::Files { files: 0, bytes: 0 });
         let over = Arc::new(AtomicBool::new(false));
@@ -273,15 +279,10 @@ impl Hands {
                 !stop.load(Ordering::Relaxed)
             })
         });
-        let gone = async {
-            while androids.there(place).await {
-                sleep(LOOK_EVERY).await;
-            }
-        };
         let read = tokio::select! {
             read = read => read,
             // It should have said so already, but nobody has to wait for a phone that is not there.
-            () = gone => {
+            () = phone.gone() => {
                 self.change(|_| over.store(true, Ordering::Relaxed));
                 self.done_with(this, Err(UNPLUGGED.into()));
                 return false;
@@ -295,8 +296,9 @@ impl Hands {
             }
         };
         let e = match read {
-            Ok(phone) => {
-                self.done_with(this, Ok(phone));
+            Ok(mut read) => {
+                read.installed = Some(Installed::new(&phone.udid, &[]));
+                self.done_with(this, Ok(read));
                 return true;
             }
             Err(e) => e,
@@ -312,6 +314,52 @@ impl Hands {
         );
         now == Ok(true)
     }
+
+    /// False if the phone is not there any more.
+    async fn delete_file<A: Ask + 'static>(&self, doomed: Doomed, phone: &Served<'_, A>) -> bool {
+        // From here until the end, no other phone can be chosen.
+        self.job(Job::Deleting(doomed.name.clone()));
+        let name = &doomed.name;
+        let file = match &doomed.what {
+            What::File(file) if doomed.udid == phone.udid => file.clone(),
+            _ => {
+                self.done(Err(format!(
+                    "{name} was not deleted: this is not the phone that was read."
+                )));
+                return true;
+            }
+        };
+        let answer = phone
+            .line
+            .ask(move |files| files.delete(&file.path, file.size, file.modified));
+        let answer = tokio::select! {
+            answer = answer => answer,
+            () = phone.gone() => Err("it was unplugged".into()),
+        };
+        match answer {
+            Ok(Ok(())) => self.change(|s| {
+                s.job = None;
+                s.error = None;
+                s.deleted = Some(doomed);
+            }),
+            Ok(Err(why)) => self.done(Err(format!("{name} was not deleted: {why}."))),
+            Err(e) => {
+                self.done(Err(format!(
+                    "The phone did not say if {name} was deleted. Plug it in and scan again to know. ({e})"
+                )));
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl<A: Ask + 'static> Served<'_, A> {
+    async fn gone(&self) {
+        while self.androids.there(self.place).await {
+            sleep(LOOK_EVERY).await;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -321,7 +369,7 @@ mod tests {
     use super::*;
     use crate::{
         android::tests::{find, typical},
-        mtp::made_up::{Phone, Way, picture},
+        mtp::made_up::{Bin, Phone, Way, picture},
         phone::{Doomed, Link, What},
         pictures::Wanted,
         tree::Source,
@@ -555,6 +603,77 @@ mod tests {
             };
             desk.plug(&[charging, place(true)]);
             desk.until_cable(Cable::Ready).await;
+        });
+    }
+
+    #[test]
+    fn a_file_is_deleted_from_the_phone_that_was_read() {
+        with_desk(async |desk: Rc<Desk>| {
+            desk.plug(&[place(true), other()]);
+            desk.until_cable(Cable::Ready).await;
+            let mut phone = desk.scan().await.unwrap();
+            let udid = desk.link.status().udid.clone();
+            assert_eq!(udid, "A1 1A2B");
+            let id = find(&phone, &["Photos and videos", "Photos", "poster.jpg"]);
+            let file = crate::pictures::file(&phone.tree, id).unwrap();
+            let read = phone.installed.as_ref().unwrap();
+            let doomed = read.file("poster.jpg", file.clone());
+            assert_eq!(doomed.udid, udid);
+
+            // On another phone, or as if it was of an iPhone.
+            let all = desk.phone.files();
+            for wrong in [
+                Doomed {
+                    udid: "B2 1A2B".into(),
+                    ..doomed.clone()
+                },
+                Doomed {
+                    what: What::Photo(file),
+                    ..doomed.clone()
+                },
+            ] {
+                desk.link.order(Order::Delete(wrong));
+                desk.until(|me| me.link.status().error.is_some()).await;
+                let error = desk.link.status().error.take().unwrap();
+                assert!(error.starts_with("poster.jpg was not deleted"), "{error}");
+            }
+            assert_eq!(desk.phone.files(), all);
+
+            desk.link.order(Order::Delete(doomed.clone()));
+            desk.until(|me| me.link.status().deleted.is_some()).await;
+            let gone = desk.link.status().deleted.take().unwrap();
+            assert_eq!(gone, doomed);
+            assert_eq!(desk.link.status().job, None);
+            assert_eq!(desk.phone.files().len(), all.len() - 1);
+            assert!(!desk.phone.files().contains(&"poster.jpg".into()));
+
+            // The map says the same as a new one.
+            assert!(phone.forget(&gone));
+            assert!(!phone.forget(&gone));
+            let again = desk.scan().await.unwrap();
+            assert_eq!(phone.used, again.used);
+            assert_eq!(phone.tree[0].size, again.tree[0].size);
+            assert_eq!(phone.tree[0].files, again.tree[0].files);
+
+            // The phone says no, and then it goes away without saying anything.
+            desk.phone.change(|p| p.bin = Bin::Answers(0x200f));
+            let id = find(&again, &["Other files", "loose.zip"]);
+            let file = crate::pictures::file(&again.tree, id).unwrap();
+            let doomed = again.installed.as_ref().unwrap().file("loose.zip", file);
+            desk.link.order(Order::Delete(doomed.clone()));
+            desk.until(|me| me.link.status().error.is_some()).await;
+            let error = desk.link.status().error.take().unwrap();
+            assert!(error.contains("does not allow it"), "{error}");
+            desk.phone.change(|p| p.stuck = true);
+            desk.link.order(Order::Delete(doomed));
+            desk.until(|me| me.link.status().job.is_some()).await;
+            // Until it is known, no other phone can be chosen.
+            assert!(!desk.link.choose(android("B2")));
+            desk.plug(&[]);
+            desk.until(|me| me.link.status().error.is_some()).await;
+            let error = desk.link.status().error.take().unwrap();
+            assert!(error.contains("scan again to know"), "{error}");
+            desk.phone.change(|p| p.stuck = false);
         });
     }
 

@@ -62,10 +62,27 @@ space and minus the files that were read. Those are the apps, their private data
 - **THEN** the blocks add up to the used space that the phone reports, and the window says what is in that block and that
   the program cannot see inside
 
-### Requirement: No deleting on Android yet
-The program SHALL NOT delete anything from an Android phone.
+### Requirement: Deleting a file of an Android phone
+The program SHALL delete one file of an Android phone, of any kind, from the same menu and after the same question as
+with an iPhone. Before that it SHALL check that the phone is the one that was read, and that it has only that file in
+that place, with the same size and the same date.
 
-#### Scenario: Menu
-- **WHEN** the menu of something from an Android phone is open
-- **THEN** the option to delete is grey and says that the program does not do it on Android yet, and the card says where to
-  do it on the phone
+#### Scenario: Confirmed
+- **WHEN** the red button of the question is clicked
+- **THEN** the file is deleted from the phone, it is checked that it is gone, and the map changes without scanning again
+
+#### Scenario: The question
+- **WHEN** the question about a file of an Android phone is open
+- **THEN** it says where the file is, that it cannot be recovered, and which app it belongs to, if it is of an app
+
+#### Scenario: Not the same
+- **WHEN** the file has changed or moved, or another phone is plugged in
+- **THEN** nothing is deleted, and the window says why
+
+#### Scenario: Folders and apps
+- **WHEN** the menu of a folder, of an app or of what Android does not show is open
+- **THEN** the option to delete is grey and says why
+
+#### Scenario: No answer
+- **WHEN** the phone is unplugged before it says that the file was deleted
+- **THEN** the window says that it is not known, and to scan again

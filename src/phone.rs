@@ -1,5 +1,4 @@
-//! Talks to the phone over the cable. It only reads, except to delete the app or the photo of an iPhone that the window
-//! asks for.
+//! Talks to the phone over the cable. It only reads, except to delete what the window asks for.
 //! It lives in its own thread; the window sees its `Status` and sends it an `Order`.
 
 mod android;
@@ -149,9 +148,9 @@ pub struct Status {
     pub error: Option<String>,
     /// None until they have been looked for.
     pub reports: Option<Vec<Found>>,
-    /// The iPhone that is plugged in, while the cable is ready.
+    /// The phone that is plugged in, while the cable is ready.
     pub udid: String,
-    /// What is not on the iPhone any more, until the window knows.
+    /// What is not on the phone any more, until the window knows.
     pub deleted: Option<Doomed>,
     /// All that are plugged in.
     pub phones: Vec<Plugged>,
@@ -180,7 +179,7 @@ pub enum Order {
 /// What to delete.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Doomed {
-    /// The iPhone that it was seen on.
+    /// The phone that it was seen on.
     pub udid: String,
     pub name: String,
     pub what: What,
@@ -191,6 +190,8 @@ pub enum What {
     /// With its identifier.
     App(String),
     Photo(Wanted),
+    /// Of an Android.
+    File(Wanted),
 }
 
 /// The side of the window.
@@ -397,16 +398,12 @@ impl Hands {
     }
 
     /// The window can ask for things now, if nobody has chosen another phone.
-    fn ready(&self, this: &Which) {
+    fn ready(&self, this: &Which, udid: &str) {
         self.change(|s| {
             if s.wanted.as_ref().is_some_and(|w| w != this) {
                 return;
             }
-            // What can be deleted, and the reports, are of an iPhone.
-            s.udid = match this {
-                Which::Iphone(udid) => udid.clone(),
-                Which::Android(_) => String::new(),
-            };
+            s.udid = udid.into();
             s.reports = None;
             s.cable = Cable::Ready;
         });
@@ -664,7 +661,7 @@ impl Hands {
         orders: &mut UnboundedReceiver<Order>,
     ) {
         while orders.try_recv().is_ok() {}
-        self.ready(this);
+        self.ready(this, &provider.udid);
         // On its own, so that a scan does not make it wait. It ends when the iPhone is unplugged.
         let mut pictures = JoinSet::new();
         pictures.spawn(pictures::serve(
@@ -758,6 +755,7 @@ impl Hands {
         let answer = match &this.what {
             What::App(id) => delete_app(provider, name, id).await?,
             What::Photo(photo) => delete_photo(provider, name, photo, known).await?,
+            What::File(_) => Err(format!("{name} was not deleted: it is not of an iPhone.")),
         };
         if answer.is_ok() {
             self.change(|s| s.deleted = Some(this.clone()));
@@ -1110,7 +1108,7 @@ async fn installed_app(
     Ok(found.remove(id))
 }
 
-/// The iPhone that was read, and its apps that can be deleted: the ones that the person installed.
+/// The phone that was read, and the apps of an iPhone that can be deleted: the ones that the person installed.
 #[derive(Default)]
 pub struct Installed {
     udid: String,
@@ -1153,6 +1151,14 @@ impl Installed {
             udid: self.udid.clone(),
             name: name.into(),
             what: What::Photo(photo),
+        }
+    }
+
+    pub fn file(&self, name: &str, file: Wanted) -> Doomed {
+        Doomed {
+            udid: self.udid.clone(),
+            name: name.into(),
+            what: What::File(file),
         }
     }
 }

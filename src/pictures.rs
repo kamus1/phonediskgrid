@@ -54,6 +54,18 @@ impl Wanted {
     }
 }
 
+/// One file of any kind on an Android, if it is only one and it is known where it is.
+pub fn file(tree: &Tree, id: Id) -> Option<Wanted> {
+    let n = &tree[id];
+    let mut places = tree.places(id);
+    let one = n.files == 1 && n.children.is_empty() && places.len() == 1;
+    Some(Wanted {
+        path: places.pop().filter(|at| one && !at.starts_with('/'))?,
+        size: n.size,
+        modified: n.modified,
+    })
+}
+
 /// Between the window and the thread that talks to the phone.
 #[derive(Default)]
 pub struct Desk {

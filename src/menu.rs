@@ -8,7 +8,7 @@ use eframe::egui::{
 use crate::{
     camera,
     phone::{Doomed, What},
-    pictures::{Album, Picture, Wanted},
+    pictures::{self, Album, Picture, Wanted},
     sort::LIVE,
     theme::{Palette, strong, text},
     tree::{Id, Kind, Phone, Source, short, size_text},
@@ -26,7 +26,7 @@ const CALM_SECONDS: f64 = 0.5;
 pub struct Outside {
     /// If the iPhone has a report.
     pub reports: bool,
-    /// The iPhone that is plugged in and ready.
+    /// The phone that is plugged in and ready.
     pub udid: Option<String>,
     pub busy: bool,
 }
@@ -34,9 +34,7 @@ pub struct Outside {
 /// What would be deleted with `id`, that can be the app around it, or why it cannot be from here.
 pub fn deletable(phone: &Phone, id: Id, outside: &Outside) -> Result<(Id, Doomed), &'static str> {
     if phone.source == Source::Android {
-        return Err(
-            "This program does not delete from Android phones yet. The card says how to do it on the phone.",
-        );
+        return on_android(phone, id, outside);
     }
     let tree = &phone.tree;
     let app = tree.app(id);
@@ -76,6 +74,33 @@ pub fn deletable(phone: &Phone, id: Id, outside: &Outside) -> Result<(Id, Doomed
         None => Err("Plug the iPhone in to delete it."),
         Some(udid) if *udid != doomed.udid => Err("This is not the iPhone that is plugged in."),
         Some(_) if outside.busy => Err("Wait until the iPhone has been read."),
+        Some(_) => Ok((id, doomed)),
+    }
+}
+
+/// Only one file each time, of any kind.
+fn on_android(phone: &Phone, id: Id, outside: &Outside) -> Result<(Id, Doomed), &'static str> {
+    let tree = &phone.tree;
+    let Some(file) = pictures::file(tree, id) else {
+        return Err(match tree[id].kind {
+            Kind::Rest => "Android does not let a computer see what is inside, nor delete it.",
+            _ if tree.app(id) == Some(id) => {
+                "An app is uninstalled on the phone. From here, only its files can be deleted, one by one."
+            }
+            _ if tree[id].children.is_empty() && tree.places(id).len() > 1 => {
+                "There is more than one file with this name. The card says where they are."
+            }
+            _ => "Choose one file. A folder cannot be deleted from here.",
+        });
+    };
+    let Some(read) = &phone.installed else {
+        return Err("Scan the phone to delete something from it.");
+    };
+    let doomed = read.file(short(&tree[id]), file);
+    match &outside.udid {
+        None => Err("Plug the phone in to delete it."),
+        Some(udid) if *udid != doomed.udid => Err("This is not the phone that is plugged in."),
+        Some(_) if outside.busy => Err("Wait until the phone has been read."),
         Some(_) => Ok((id, doomed)),
     }
 }
@@ -308,7 +333,7 @@ impl Question {
         p: &Palette,
     ) -> (Option<Doomed>, bool) {
         let n = &phone.tree[self.id];
-        // The iPhone can be unplugged while the question is there.
+        // The phone can be unplugged while the question is there.
         let doomed = deletable(phone, self.id, outside);
         let opening = std::mem::take(&mut self.fresh);
         let frame = Frame::new()
@@ -342,6 +367,18 @@ impl Question {
                      recovered. With iCloud Photos, it goes away from your other devices too.",
                     phone.name
                 ),
+                Ok(What::File(file)) => {
+                    let app = phone.tree.app(self.id).map(|app| &phone.tree[app].name);
+                    let app = app.map_or(String::new(), |app| {
+                        format!(" It is a file of {app}, that could miss it.")
+                    });
+                    let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+                    format!(
+                        "It takes {size} on {}, in {folder}. It is deleted at once, without going to any \
+                         bin, and it cannot be recovered.{app}",
+                        phone.name
+                    )
+                }
                 Err(why) => (*why).to_owned(),
             };
             ui.label(RichText::new(words).font(text(14.0)).color(p.muted));

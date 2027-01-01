@@ -30,7 +30,20 @@ pub enum Way {
     Silence,
 }
 
+/// What it does when it is asked to delete something.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Bin {
+    Good,
+    /// It never said that it could.
+    Unknown,
+    Answers(u16),
+    /// It says yes, and does nothing.
+    Lies,
+}
+
 struct Item {
+    /// It was deleted.
+    gone: bool,
     handle: u32,
     store: u32,
     inside: u32,
@@ -43,6 +56,7 @@ pub struct State {
     items: Vec<Item>,
     pub stores: Vec<u32>,
     pub way: Way,
+    pub bin: Bin,
     /// How it says that it shows all of its files.
     pub kind: u32,
     pub extension: &'static str,
@@ -99,6 +113,7 @@ impl State {
             }
             let handle = self.items.len() as u32 + 1;
             self.items.push(Item {
+                gone: false,
                 handle,
                 store,
                 inside,
@@ -116,7 +131,7 @@ impl State {
 
     fn kids(&self, folder: u32) -> Vec<&Item> {
         let all = self.items.iter();
-        all.filter(|i| i.inside == folder).collect()
+        all.filter(|i| i.inside == folder && !i.gone).collect()
     }
 
     fn one(&self, handle: u32) -> &Item {
@@ -176,6 +191,9 @@ impl State {
                 if self.way != Way::Unknown {
                     can.push(DETAILS);
                 }
+                if self.bin != Bin::Unknown {
+                    can.push(DELETE);
+                }
                 let mut data = vec![0; 2];
                 data.extend(self.kind.to_le_bytes());
                 data.extend([0, 0]);
@@ -191,7 +209,7 @@ impl State {
             STORES => numbers(&self.stores),
             STORE => {
                 let store = about[0];
-                let files = self.items.iter().filter(|i| i.store == store);
+                let files = self.items.iter().filter(|i| i.store == store && !i.gone);
                 let files: u64 = files.map(|i| i.size).sum();
                 let (name, hidden) = match store {
                     INSIDE => ("Internal shared storage", HIDDEN),
@@ -215,6 +233,23 @@ impl State {
                 let all = self.kids(folder).into_iter();
                 let all: Vec<_> = all.filter(|i| i.store == store).collect();
                 numbers(&all.iter().map(|i| i.handle).collect::<Vec<_>>())
+            }
+            ABOUT if self.one(about[0]).gone => return Ok((0x2009, vec![])),
+            DELETE => {
+                let &[handle, 0] = about else {
+                    panic!("nobody has to ask for {about:?}");
+                };
+                match self.bin {
+                    Bin::Good => {
+                        let item = &mut self.items[handle as usize - 1];
+                        assert!(!item.folder && !item.gone);
+                        item.gone = true;
+                    }
+                    Bin::Lies => {}
+                    Bin::Answers(no) => return Ok((no, vec![])),
+                    Bin::Unknown => panic!("it said that it cannot"),
+                }
+                vec![]
             }
             ABOUT => {
                 let item = self.one(about[0]);
@@ -257,6 +292,7 @@ impl Phone {
             items: vec![],
             stores: vec![INSIDE],
             way: Way::Good,
+            bin: Bin::Good,
             kind: 6,
             extension: "microsoft.com: 1.0; android.com: 1.0;",
             closed: None,
@@ -292,6 +328,15 @@ impl Phone {
 
     pub fn count(&self, what: u16) -> usize {
         self.change(|p| p.asked.iter().filter(|w| **w == what).count())
+    }
+
+    /// The files that it has now.
+    pub fn files(&self) -> Vec<String> {
+        let there = |i: &&Item| !i.folder && !i.gone;
+        self.change(|p| {
+            let all = p.items.iter().filter(there);
+            all.map(|i| i.name.clone()).collect()
+        })
     }
 
     pub fn handle(&self, name: &str) -> u32 {

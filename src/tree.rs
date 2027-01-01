@@ -6,7 +6,7 @@ use crate::{
     branch::Branch,
     colors::{Colors, Tint},
     phone::{Doomed, Installed, What},
-    pictures::Wanted,
+    pictures::{self, Wanted},
     sort::{Details, LIVE, Sorter, is_video},
 };
 
@@ -389,12 +389,12 @@ pub struct Phone {
     pub source: Source,
     pub notices: Vec<Notice>,
     pub tree: Tree,
-    /// Only when it comes from an iPhone that is plugged in.
+    /// Only when it comes from a phone that is plugged in.
     pub installed: Option<Installed>,
 }
 
 impl Phone {
-    /// Takes away what is not on the iPhone any more. False if it was not from here.
+    /// Takes away what is not on the phone any more. False if it was not from here.
     pub fn forget(&mut self, gone: &Doomed) -> bool {
         let Some(installed) = &self.installed else {
             return false;
@@ -408,6 +408,9 @@ impl Phone {
             What::Photo(photo) if installed.photo(&gone.name, photo.clone()) == *gone => {
                 self.photo(photo)
             }
+            What::File(file) if installed.file(&gone.name, file.clone()) == *gone => {
+                self.file(file).into_iter().collect()
+            }
             _ => vec![],
         };
         for &id in &ids {
@@ -420,6 +423,19 @@ impl Phone {
     fn group(&self, kind: Kind) -> Option<Id> {
         let mut groups = self.tree[ROOT].children.iter().copied();
         groups.find(|&id| self.tree[id].kind == kind)
+    }
+
+    fn file(&self, wanted: &Wanted) -> Option<Id> {
+        let mut pending = vec![ROOT];
+        while let Some(id) = pending.pop() {
+            let n = &self.tree[id];
+            let could = (n.size, n.modified) == (wanted.size, wanted.modified);
+            if could && pictures::file(&self.tree, id).as_ref() == Some(wanted) {
+                return Some(id);
+            }
+            pending.extend(&n.children);
+        }
+        None
     }
 
     /// A file of the camera roll, and the part that moves if it is a Live Photo.

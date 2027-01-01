@@ -18,3 +18,9 @@
   - It gave the picture of 127 of 128 photos
 - [x] By hand: look at the map of a real Android phone
 - [ ] By hand: choose "File transfer" on the phone while the program waits for it
+- [x] Delete one file, only if it is still the same one, with the same menu and the same question
+- [x] Tests with the made-up phones: not the same file, another phone, the phone says no, and unplugged halfway
+  - From the phone of the emulator, on Linux, a file of 6 GB went away and all the others stayed
+  - On the real phone, without deleting anything, it was sure of 40 of 40
+- [x] By hand: delete from a real Android phone on Linux
+- [ ] By hand: the same on Windows

@@ -17,7 +17,7 @@ Open the program and plug the phone in. It scans by itself.
 
 The warnings of the first time are because the program is not signed, which has to be paid for.
 
-So far it has only been tried on Linux, with an iPhone 13 (iOS 27.2.1). Android has only been tried with a made-up phone.
+So far it has been tried on Linux and on Windows 11 (in a virtual machine), with an iPhone 13 (iOS 27.2.1) and a Xiaomi. It has not been tried on a Mac.
 
 ## What it shows
 
@@ -27,7 +27,7 @@ So far it has only been tried on Linux, with an iPhone 13 (iOS 27.2.1). Android 
 
 Next to the grid there is a list, with folders that open in place and columns to sort by size, share, files or date.
 
-Click a file, or go into a block, to see its path on the phone, copy it, and read where on the phone it can be deleted. Of a photo or a video it also shows its picture, while the phone is plugged in. The right button of the mouse has more options, like deleting an app or, on Windows and Linux, a photo or a video of an iPhone.
+Click a file, or go into a block, to see its path on the phone, copy it, and read where on the phone it can be deleted. Of a photo or a video it also shows its picture, while the phone is plugged in. The right button of the mouse has more options, like deleting an app of an iPhone or, on Windows and Linux, a photo or a video of an iPhone, or any file of an Android.
 
 ## Work on it
 

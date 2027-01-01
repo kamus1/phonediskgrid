@@ -887,8 +887,11 @@ fn pictures() {
 fn an_android_phone_is_shown_in_the_same_window() {
     use crate::android::{APPS, HIDDEN, tests};
     let phone = tests::typical();
-    let (mut h, mut orders) = window(Theme::Dark, NORMAL, Some(tests::scanned(&phone)));
+    let mut read = tests::scanned(&phone);
+    read.installed = Some(Installed::new("A1", &[]));
+    let (mut h, mut orders) = window(Theme::Dark, NORMAL, Some(read));
     h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "A1".into();
     h.run();
     while orders.try_recv().is_ok() {}
     h.get_by_label("Ana's phone");
@@ -900,9 +903,21 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.get_by_label("Scan again");
     shot(&mut h, "android-dark");
 
-    // Nothing can be deleted, and it says why.
-    let why = "This program does not delete from Android phones yet. The card says how to do it on the phone.";
-    for name in [APPS, HIDDEN, "Photos and videos"] {
+    // Only one file can be deleted each time, and it says why.
+    for (name, why) in [
+        (
+            APPS,
+            "Choose one file. A folder cannot be deleted from here.",
+        ),
+        (
+            HIDDEN,
+            "Android does not let a computer see what is inside, nor delete it.",
+        ),
+        (
+            "Photos and videos",
+            "Choose one file. A folder cannot be deleted from here.",
+        ),
+    ] {
         options(&mut h, name);
         h.get_by_label(why);
         h.get_by_label("Delete, not available");
@@ -912,7 +927,9 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.get_all_by_label(APPS).next().unwrap().click();
     h.run();
     options(&mut h, "WhatsApp");
-    h.get_by_label(why);
+    h.get_by_label(
+        "An app is uninstalled on the phone. From here, only its files can be deleted, one by one.",
+    );
     shot(&mut h, "android-menu-dark");
     // One closes the menu, and the other goes back to the top.
     for _ in 0..2 {
@@ -938,6 +955,55 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.run();
     assert!(h.get_all_by_label("Picture of poster.jpg").count() > 0);
     shot(&mut h, "android-photo-dark");
+
+    // It is deleted after a question that says where it is.
+    options(&mut h, "poster.jpg");
+    h.get_by_label("Delete poster.jpg…").click();
+    h.run_steps(40);
+    h.get_by_label("Delete poster.jpg?");
+    h.get_by_label_contains(
+        "in Internal shared storage/Pictures. It is deleted at once, without going to any bin",
+    );
+    shot(&mut h, "android-question-dark");
+    // The phone can be unplugged, or another one plugged in, while the question is there.
+    for (cable, udid, why) in [
+        (Cable::Unplugged, "A1", "Plug the phone in to delete it."),
+        (
+            Cable::Ready,
+            "B2",
+            "This is not the phone that is plugged in.",
+        ),
+    ] {
+        let mut status = h.state_mut().link.status();
+        (status.cable, status.udid) = (cable, udid.into());
+        drop(status);
+        h.run_steps(4);
+        h.get_by_label(why);
+        assert!(h.query_by_label("Delete").is_none());
+    }
+    h.state_mut().link.status().udid = "A1".into();
+    h.run_steps(4);
+    while orders.try_recv().is_ok() {}
+    h.get_by_label("Delete").click();
+    h.run();
+    let Ok(Order::Delete(gone)) = orders.try_recv() else {
+        panic!("it was not asked for");
+    };
+    assert_eq!(gone.what, What::File(wanted[0].clone()));
+    h.state_mut().link.status().deleted = Some(gone);
+    h.run();
+    assert!(h.query_by_label("poster.jpg").is_none());
+    // It is not scanned again.
+    assert!(orders.try_recv().is_err());
+
+    // One of an app says of which one.
+    options(&mut h, "notes.db");
+    h.get_by_label("Delete notes.db…").click();
+    h.run_steps(40);
+    h.get_by_label_contains("It is a file of com.example.notes, that could miss it.");
+    shot(&mut h, "android-question-app-dark");
+    h.key_press(Key::Escape);
+    h.run();
 
     // The list says files and not items.
     h.key_press(Key::Escape);

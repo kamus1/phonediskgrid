@@ -1,11 +1,12 @@
 //! The "File transfer" mode of Android phones (MTP). It grew from the camera mode, and the questions travel in the
-//! same way; here are the ones about files and folders. Nothing here changes anything on the phone.
+//! same way; here are the ones about files and folders. Nothing here changes anything on the phone, except `delete`.
 #![cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use crate::camera::{
-    ABOUT, Ask, FOLDER, LIST, LONG, OK, SHORT, STORES, TOP, Thing as Info, WHO, saved, words,
+    ABOUT, Ask, DELETE, FOLDER, LIST, LONG, OK, SHORT, STORES, TOP, Thing as Info, WHO, saved,
+    words,
 };
 
 const STORE: u16 = 0x1005;
@@ -34,6 +35,9 @@ const FULL: u64 = u32::MAX as u64;
 /// More than any phone has. Android says a number like that when it could not find out.
 const TOO_MUCH: u64 = 1 << 50;
 
+/// Before asking again if something is still there.
+const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
+
 /// Something that is plugged in and could be an Android phone.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Place {
@@ -53,6 +57,7 @@ pub struct About {
     can: Vec<u16>,
     pub maker: String,
     pub model: String,
+    pub serial: String,
 }
 
 /// The storage of the phone, or a memory card.
@@ -103,12 +108,15 @@ impl About {
         for _ in 0..4 {
             list(rest, 2)?;
         }
+        let (maker, model) = (words(rest)?, words(rest)?);
         Some(Self {
             // It says it with a number and with words, but some only with one of them.
             all: kind == MTP || !extension.is_empty(),
             can,
-            maker: words(rest)?,
-            model: words(rest)?,
+            maker,
+            model,
+            // After its version.
+            serial: words(rest).and_then(|_| words(rest)).unwrap_or_default(),
         })
     }
 }
@@ -411,7 +419,62 @@ impl<A: Ask> Files<A> {
         Ok(None)
     }
 
-    /// Goes down from the storage to the file, folder by folder.
+    /// The file, only if it is sure that it is still the same one. An error if the phone went away; inside, the
+    /// reason if it is not sure.
+    fn sure(
+        &mut self,
+        path: &str,
+        size: u64,
+        modified: u32,
+    ) -> Result<Result<Thing, &'static str>, String> {
+        // Nothing that was read before counts.
+        self.forget();
+        let Some(thing) = self.find(path)? else {
+            return Ok(Err("the phone does not have it there any more. Scan again"));
+        };
+        let now = self.thing(thing.handle)?;
+        let same =
+            |t: &Thing| !t.folder && (&t.name, t.size, t.modified) == (&thing.name, size, modified);
+        // Those two numbers stand for everything that the phone has.
+        let one = thing.handle != 0 && thing.handle != TOP;
+        if one && same(&thing) && now.as_ref().is_some_and(same) {
+            Ok(Ok(thing))
+        } else {
+            Ok(Err("it has changed on the phone. Scan again"))
+        }
+    }
+
+    /// Deletes a file. An error if the phone went away, and then it is not known; inside, the reason if it was not
+    /// deleted.
+    pub fn delete(
+        &mut self,
+        path: &str,
+        size: u64,
+        modified: u32,
+    ) -> Result<Result<(), String>, String> {
+        if !self.about.can.contains(&DELETE) {
+            return Ok(Err("the phone does not let a computer do it".into()));
+        }
+        let thing = match self.sure(path, size, modified)? {
+            Ok(thing) => thing,
+            Err(why) => return Ok(Err(why.into())),
+        };
+        let answer = self.phone.ask(DELETE, &[thing.handle, 0], LONG)?.0;
+        self.forget();
+        if answer != OK {
+            return Ok(Err(format!("the phone does not allow it, {answer:#x}")));
+        }
+        // What counts is if it is still there. It can take a moment to go away.
+        for _ in 0..8 {
+            if self.phone.ask(ABOUT, &[thing.handle], SHORT)?.0 != OK {
+                return Ok(Ok(()));
+            }
+            std::thread::sleep(AGAIN);
+        }
+        Ok(Err("the phone said yes, but it is still there".into()))
+    }
+
+    /// Goes down from the storage to the file, folder by folder. None if two things have the same name.
     fn find(&mut self, path: &str) -> Result<Option<Thing>, String> {
         let mut names = path.split('/');
         let store = names.next().unwrap_or("");
@@ -427,8 +490,8 @@ impl<A: Ask> Files<A> {
                 self.inside(store.id, at, |thing| all.push(thing))?;
                 self.known.insert(place, all);
             }
-            let next = self.known[&place].iter().find(|t| t.name == name);
-            let Some(next) = next.cloned() else {
+            let mut same = self.known[&place].iter().filter(|t| t.name == name);
+            let (Some(next), None) = (same.next().cloned(), same.next()) else {
                 return Ok(None);
             };
             at = next.handle;
@@ -512,7 +575,7 @@ pub mod made_up;
 #[cfg(test)]
 mod tests {
     use super::{
-        made_up::{Phone, Way, text},
+        made_up::{Bin, Phone, Way, text},
         *,
     };
 
@@ -590,6 +653,38 @@ mod tests {
         }
     }
 
+    /// Deletes for real the file of PHONEDISKGRID_DELETE, with its path from the name of the storage, and checks that
+    /// all the rest is still there: cargo test -- --ignored --nocapture real_delete
+    #[test]
+    #[ignore]
+    fn real_delete() {
+        let path = std::env::var("PHONEDISKGRID_DELETE").expect("which file");
+        let place = plugged().into_iter().find(|p| p.files).unwrap();
+        let mut files = Files::new(open(&place.id).unwrap()).unwrap();
+        // The first storage can be a star.
+        let path = path.replace('*', &files.stores().unwrap()[0].name);
+        let folder = path.rsplit_once('/').unwrap().0;
+        let around = |files: &mut Files<_>| {
+            files.forget();
+            let at = files.find(folder).unwrap().unwrap().handle;
+            let store = files.stores().unwrap()[0].id;
+            let mut all = vec![];
+            files.inside(store, at, |t| all.push(t.name)).unwrap();
+            all.sort();
+            all
+        };
+        let mut before = around(&mut files);
+        let this = files.find(&path).unwrap().unwrap();
+        let mut delete = |size, modified| files.delete(&path, size, modified).unwrap();
+        println!("another size: {:?}", delete(this.size + 1, this.modified));
+        println!("another date: {:?}", delete(this.size, this.modified + 1));
+        println!("the same one: {:?}", delete(this.size, this.modified));
+        println!("once more: {:?}", delete(this.size, this.modified));
+        before.retain(|name| *name != this.name);
+        assert_eq!(around(&mut files), before);
+        println!("the other {} of its folder are there", before.len());
+    }
+
     /// The same, for the pictures. It only counts them: cargo test -- --ignored --nocapture real_thumbs
     #[test]
     #[ignore]
@@ -631,6 +726,12 @@ mod tests {
                     Err(e) => e,
                 };
                 times.push(once.elapsed().as_secs_f32());
+                if i < 40 {
+                    let sure = files.sure(&w.path, w.size, w.modified).unwrap();
+                    *found
+                        .entry(("to delete".into(), format!("{:?}", sure.map(|_| "sure"))))
+                        .or_insert(0) += 1;
+                }
                 let end = w.path.rsplit('.').next().unwrap().to_lowercase();
                 *found.entry((end, answer)).or_insert(0) += 1;
             }
@@ -698,6 +799,77 @@ mod tests {
             let (found, _) = all(&phone);
             let names: Vec<_> = found.iter().map(|(p, _)| p.as_str()).collect();
             assert_eq!(names, ["/Music/ñandú/song.mp3", "/notes.txt"]);
+        }
+    }
+
+    #[test]
+    fn deletes_one_file_and_nothing_else() {
+        let path = "Internal shared storage/DCIM/Camera/a.jpg";
+        for way in [Way::Good, Way::Unknown] {
+            let phone = phone();
+            phone.change(|p| p.way = way);
+            let mut files = Files::new(phone.clone()).unwrap();
+            let date = made_up::NOW as u32 + phone.handle("a.jpg");
+            let all = phone.files();
+            // It is not there, it is another one, or it is a folder.
+            for (path, size, date) in [
+                (path, 3_000_001, date),
+                (path, 3_000_000, date + 1),
+                ("Internal shared storage/DCIM/Camera/z.jpg", 3_000_000, date),
+                ("Internal shared storage/DCIM/a.jpg", 3_000_000, date),
+                ("SD card/DCIM/Camera/a.jpg", 3_000_000, date),
+                ("Internal shared storage/DCIM/Camera", 0, 0),
+                ("Internal shared storage", 0, 0),
+                ("", 0, 0),
+            ] {
+                let answer = files.delete(path, size, date).unwrap();
+                assert!(answer.unwrap_err().contains("Scan again"), "{path}");
+            }
+            // Two with the same name: nobody knows which one.
+            let b = phone.handle("b.mp4");
+            phone.change(|p| p.rename(b, "a.jpg"));
+            assert!(files.delete(path, 3_000_000, date).unwrap().is_err());
+            phone.change(|p| p.rename(b, "b.mp4"));
+            assert_eq!(phone.files(), all);
+            assert_eq!(phone.count(DELETE), 0);
+
+            assert_eq!(files.delete(path, 3_000_000, date), Ok(Ok(())));
+            let mut left = all.clone();
+            left.retain(|name| name != "a.jpg");
+            assert_eq!(phone.files(), left);
+            assert_eq!(phone.count(DELETE), 1);
+            // Once is enough.
+            assert!(files.delete(path, 3_000_000, date).unwrap().is_err());
+            assert_eq!(phone.count(DELETE), 1);
+        }
+    }
+
+    #[test]
+    fn says_why_a_file_was_not_deleted() {
+        let path = "Internal shared storage/notes.txt";
+        for (bin, words) in [
+            (Bin::Unknown, "does not let a computer do it"),
+            (Bin::Answers(0x200f), "does not allow it, 0x200f"),
+            (Bin::Lies, "it is still there"),
+        ] {
+            let phone = phone();
+            phone.change(|p| p.bin = bin);
+            let mut files = Files::new(phone.clone()).unwrap();
+            let date = made_up::NOW as u32 + phone.handle("notes.txt");
+            let why = files.delete(path, 12, date).unwrap().unwrap_err();
+            assert!(why.contains(words), "{why}");
+            // Unplugged at any moment, it is not known.
+            phone.change(|p| p.bin = Bin::Good);
+            let before = phone.asked();
+            let mut files = Files::new(phone.clone()).unwrap();
+            assert_eq!(files.delete(path, 12, date), Ok(Ok(())));
+            let many = phone.asked() - before;
+            for left in 1..many {
+                let phone = self::phone();
+                phone.change(|p| p.left = Some(left));
+                let mut files = Files::new(phone).unwrap();
+                assert!(files.delete(path, 12, date).is_err(), "{left} of {many}");
+            }
         }
     }
 

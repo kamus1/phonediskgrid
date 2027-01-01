@@ -24,7 +24,7 @@ pub const WHO: u16 = 0x1001;
 pub const STORES: u16 = 0x1004;
 pub const LIST: u16 = 0x1007;
 pub const ABOUT: u16 = 0x1008;
-const DELETE: u16 = 0x100b;
+pub const DELETE: u16 = 0x100b;
 
 pub const OK: u16 = 0x2001;
 pub const FOLDER: u16 = 0x3001;
