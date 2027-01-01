@@ -9,5 +9,8 @@
   - Built on Arch it asked for glibc 2.44, which almost nobody has. Built on Ubuntu 22.04 it asks for 2.35
   - It opened on Ubuntu 22.04 and 24.04, in containers with a screen that is not real
   - With FFmpeg inside it still asks for 2.35 and opens on both, and all the tests pass on Ubuntu 22.04
-- [ ] An action publishes the page, and the links give the files of the last version
+- [x] An action publishes the page, and the links give the files of the last version
+  - The file for Linux opened on Ubuntu 22.04 and 24.04 and on Debian 12, in containers
+  - On a Windows 11 in Spanish, in a virtual machine, Edge stops the download because few people have it: the steps say
+    how to keep it
 - [ ] By hand: download it from the page and open it, on a normal Windows PC and on Linux

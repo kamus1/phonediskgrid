@@ -13,7 +13,7 @@ Open the program and plug the phone in. It scans by itself.
 
 | System | File | The first time | What else it needs for an iPhone |
 |---|---|---|---|
-| Windows | `PhoneDiskGrid-windows.exe` | If Windows warns that it does not know the program: "More info", "Run anyway" | "Apple Devices" from the Microsoft Store, or iTunes |
+| Windows | `PhoneDiskGrid-windows.exe` | If Edge stops the download: "···", "Keep", "Show more", "Keep anyway". If Windows warns that it does not know the program: "More info", "Run anyway" | "Apple Devices" from the Microsoft Store, or iTunes |
 | Linux | `PhoneDiskGrid-linux.tar.gz`: unpack it and open the program. For Ubuntu 22.04, Debian 12 and newer | | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
 
 The warnings of the first time are because the program is not signed, which has to be paid for.
