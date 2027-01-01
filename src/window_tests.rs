@@ -1,7 +1,7 @@
 //! Uses the whole window without opening it. With SHOTS=<folder> it also saves pictures of it.
 
 use eframe::egui::{
-    Color32, ColorImage, Key, OutputCommand, Shape, Theme, Vec2, accesskit::Role, vec2,
+    Color32, ColorImage, Key, OutputCommand, Pos2, Shape, Theme, Vec2, accesskit::Role, vec2,
 };
 use egui_kittest::{
     Harness,
@@ -1699,4 +1699,226 @@ fn pictures_of_the_page(end: &str) {
         h.run_steps(1);
     }
     shot(&mut h, "page-gallery");
+}
+
+/// The pictures of a film, with the pointer drawn on them, and how long each one is seen.
+struct Movie {
+    at: Pos2,
+    name: String,
+    list: String,
+    count: usize,
+    /// The video that it is about, and how many small pictures have been given.
+    heavy: crate::pictures::Wanted,
+    given: usize,
+}
+
+impl Movie {
+    fn keep(&mut self, h: &mut Window, seconds: f32) {
+        let Ok(folder) = std::env::var("SHOTS") else {
+            return;
+        };
+        let mut picture = h.render().unwrap();
+        arrow(&mut picture, self.at, h.ctx.pixels_per_point());
+        self.count += 1;
+        let file = format!("{}-{:04}.png", self.name, self.count);
+        picture.save(format!("{folder}/{file}")).unwrap();
+        self.list += &format!("file '{file}'\nduration {seconds:.2}\n");
+        std::fs::write(format!("{folder}/{}.txt", self.name), &self.list).unwrap();
+    }
+
+    /// The phone gives the small pictures that are asked for.
+    fn steps(&mut self, h: &mut Window, steps: usize) {
+        for _ in 0..steps {
+            h.run_steps(1);
+            let desk = h.state().link.desk.clone();
+            for wanted in desk.wanted() {
+                self.given += 1;
+                let hour = if wanted == self.heavy { 0 } else { self.given };
+                desk.give(wanted, Some(landscape([480, 360], hour)));
+            }
+        }
+    }
+
+    /// What moves by itself, for some pictures.
+    fn run(&mut self, h: &mut Window, pictures: usize) {
+        for _ in 0..pictures {
+            self.steps(h, 2);
+            self.keep(h, 0.04);
+        }
+    }
+
+    fn go(&mut self, h: &mut Window, to: Pos2) {
+        let from = self.at;
+        for i in 1..=14 {
+            let part = i as f32 / 14.0;
+            self.at = from + (to - from) * (part * part * (3.0 - 2.0 * part));
+            h.hover_at(self.at);
+            self.run(h, 1);
+        }
+        self.keep(h, 0.15);
+    }
+
+    fn press(&mut self, h: &mut Window) {
+        h.drag_at(self.at);
+        self.run(h, 2);
+        h.drop_at(self.at);
+        self.run(h, 2);
+    }
+
+    fn press_on(&mut self, h: &mut Window, name: &str) {
+        let to = h.get_all_by_label(name).last().unwrap().rect().center();
+        self.go(h, to);
+        self.press(h);
+    }
+}
+
+/// Draws the pointer of the mouse.
+fn arrow(picture: &mut image::RgbaImage, at: Pos2, scale: f32) {
+    const EDGE: [(f32, f32); 7] = [
+        (0.0, 0.0),
+        (0.0, 16.0),
+        (3.7, 12.6),
+        (6.2, 18.5),
+        (8.7, 17.4),
+        (6.3, 11.8),
+        (11.3, 11.8),
+    ];
+    let sides = || (0..7).map(|i| (EDGE[i], EDGE[(i + 1) % 7]));
+    let color = |x: f32, y: f32| {
+        let crossed = sides().filter(|(a, b)| {
+            (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0
+        });
+        let inside = crossed.count() % 2 == 1;
+        let near = sides().any(|(a, b)| {
+            let side = vec2(b.0 - a.0, b.1 - a.1);
+            let from = vec2(x - a.0, y - a.1);
+            let part = (from.dot(side) / side.length_sq()).clamp(0.0, 1.0);
+            (from - side * part).length() < 0.9
+        });
+        match (near, inside) {
+            (true, _) => Some(0.0),
+            (_, true) => Some(255.0),
+            _ => None,
+        }
+    };
+    let (left, top) = ((at.x * scale) as i32, (at.y * scale) as i32);
+    for y in -3..(21.0 * scale) as i32 {
+        for x in -3..(14.0 * scale) as i32 {
+            let (to_x, to_y) = (left + x, top + y);
+            if to_x < 0 || to_y < 0 {
+                continue;
+            }
+            let Some(pixel) = picture.get_pixel_mut_checked(to_x as u32, to_y as u32) else {
+                continue;
+            };
+            let mut sum = [0.0; 3];
+            for i in 0..16 {
+                let (dx, dy) = ((i % 4) as f32 / 4.0, (i / 4) as f32 / 4.0);
+                let here = color((x as f32 + dx) / scale, (y as f32 + dy) / scale);
+                for c in 0..3 {
+                    sum[c] += here.unwrap_or(f32::from(pixel[c])) / 16.0;
+                }
+            }
+            for c in 0..3 {
+                pixel[c] = sum[c] as u8;
+            }
+        }
+    }
+}
+
+/// With SHOTS=<folder> it makes the film of the README: a video is seen, played and deleted.
+#[test]
+fn the_film_of_the_readme() {
+    if camera::AVAILABLE {
+        film_of_the_readme("film");
+    }
+}
+
+#[test]
+fn the_film_of_the_readme_in_spanish() {
+    if camera::AVAILABLE {
+        speak(true);
+        film_of_the_readme("film-es");
+    }
+}
+
+fn film_of_the_readme(name: &str) {
+    const NAME: &str = "101APPLE/IMG_1843.MOV";
+    let (mut h, mut orders) = window_at(1.5, Theme::Dark, vec2(1000.0, 640.0), Some(full()));
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "one".into();
+    let heavy = desk_file(&full(), "IMG_1843.MOV");
+    let lake = include_bytes!("../film/samples/lake.mp4");
+    let desk = h.state().link.desk.clone();
+    crate::reader::tests::phone(desk.parts.clone(), vec![(heavy.clone(), lake.to_vec())]);
+    let mut movie = Movie {
+        at: eframe::egui::pos2(850.0, 480.0),
+        name: name.into(),
+        list: String::new(),
+        count: 0,
+        heavy,
+        given: 0,
+    };
+    // Its own pointer is a plain triangle.
+    h.set_render_cursor(false);
+    h.hover_at(movie.at);
+    h.run();
+    while orders.try_recv().is_ok() {}
+    movie.keep(&mut h, 1.6);
+
+    // The biggest video of the grid.
+    movie.go(&mut h, eframe::egui::pos2(350.0, 260.0));
+    movie.keep(&mut h, 0.4);
+    movie.press(&mut h);
+    movie.run(&mut h, 12);
+    movie.go(&mut h, eframe::egui::pos2(150.0, 260.0));
+    movie.press(&mut h);
+    movie.run(&mut h, 12);
+    movie.keep(&mut h, 0.4);
+    movie.press(&mut h);
+    h.get_by_label(&say("About {}", &[NAME]));
+    movie.steps(&mut h, 30);
+    movie.keep(&mut h, 1.2);
+
+    // It is played.
+    movie.press_on(&mut h, &say("Picture of {}", &[NAME]));
+    wait_for(&mut h, &say("Big picture of {}", &[NAME]));
+    movie.steps(&mut h, 30);
+    movie.keep(&mut h, 0.6);
+    if h.query_by_label(t("Play")).is_some() {
+        movie.press_on(&mut h, t("Play"));
+    }
+    wait_for(&mut h, t("Pause"));
+    let start = std::time::Instant::now();
+    let mut last = 0.0;
+    let long = if std::env::var("SHOTS").is_ok() {
+        2.0
+    } else {
+        0.1
+    };
+    while last < long {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        h.run_steps(1);
+        let now = start.elapsed().as_secs_f32();
+        movie.keep(&mut h, now - last);
+        last = now;
+    }
+
+    // It is deleted, and there is more free space.
+    movie.press_on(&mut h, t("Delete…"));
+    movie.run(&mut h, 8);
+    h.run_steps(30);
+    movie.keep(&mut h, 1.4);
+    movie.press_on(&mut h, t("Delete"));
+    let Ok(Order::Delete(gone)) = orders.try_recv() else {
+        panic!("it was not asked for");
+    };
+    h.state_mut().link.status().job = Some(Job::Deleting(gone.name.clone()));
+    movie.press_on(&mut h, t("Grid"));
+    movie.go(&mut h, eframe::egui::pos2(868.0, 62.0));
+    movie.run(&mut h, 8);
+    h.state_mut().link.status().job = None;
+    h.state_mut().link.status().deleted = Some(gone);
+    movie.run(&mut h, 20);
+    movie.keep(&mut h, 2.4);
 }

@@ -13,4 +13,6 @@
   - The file for Linux opened on Ubuntu 22.04 and 24.04 and on Debian 12, in containers
   - On a Windows 11 in Spanish, in a virtual machine, Edge stops the download because few people have it: the steps say
     how to keep it
+- [x] A README with little text and a film of the program with made-up data, in English and in Spanish
+  - The rest of what it said is in `docs/DETAILS.md`
 - [ ] By hand: download it from the page and open it, on a normal Windows PC and on Linux
