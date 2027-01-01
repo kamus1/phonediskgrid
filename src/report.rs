@@ -246,7 +246,7 @@ mod tests {
     use std::io::Write;
 
     use super::*;
-    use crate::tree::{Notice, find};
+    use crate::{sort::STUCK, tree::find};
 
     const MB: u64 = 1_000_000;
     const G: u64 = 1000 * MB;
@@ -353,14 +353,8 @@ mod tests {
             assert_eq!(size(&r, &["Apps", "WhatsApp"]), 701 * MB + 100);
             assert_eq!(size(&r, &["No detail"]), G);
             assert_eq!(r.used, sum() + G);
-            let from = "com.google.photos.mdd.downloads".to_owned();
-            assert_eq!(
-                r.notices,
-                [Notice::Stuck {
-                    size: 700 * MB,
-                    from
-                }]
-            );
+            let stuck = ["System Data", STUCK, "com.google.photos.mdd.downloads"];
+            assert_eq!(size(&r, &stuck), 700 * MB);
         }
     }
 
@@ -484,6 +478,5 @@ mod tests {
         assert_eq!(size(&r, &["Photos and videos"]), 10 * G);
         assert_eq!((r.used, r.total), (40 * G, 100 * G));
         assert_eq!(size(&r, &["No detail"]), 6 * G);
-        assert_eq!(r.notices, [Notice::Copies { size: 8 * G }]);
     }
 }

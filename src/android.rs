@@ -232,7 +232,6 @@ pub fn scan<A: Ask>(
         total,
         used: used.max(seen),
         source: Source::Android,
-        notices: vec![],
         tree: Tree::new(groups, &colors),
         installed: None,
     })

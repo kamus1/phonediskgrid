@@ -370,15 +370,6 @@ pub enum Source {
     Example,
 }
 
-/// Something worth telling about the space.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Notice {
-    /// Copies of photos for iCloud, that were not added.
-    Copies { size: u64 },
-    /// Deleted cache that iOS has not removed, and what it is mostly from.
-    Stuck { size: u64, from: String },
-}
-
 /// Everything there is to show.
 pub struct Phone {
     pub name: String,
@@ -387,7 +378,6 @@ pub struct Phone {
     pub total: u64,
     pub used: u64,
     pub source: Source,
-    pub notices: Vec<Notice>,
     pub tree: Tree,
     /// Only when it comes from a phone that is plugged in.
     pub installed: Option<Installed>,

@@ -693,11 +693,10 @@ impl Hands {
                         // Nobody waits for it any more.
                     } else if let Some(name) = &doomed {
                         self.done(Err(format!(
-                            "The iPhone was unplugged before saying if {name} was deleted. \
-                             Plug it in and scan again to know."
+                            "Unplugged before knowing if {name} was deleted. Scan again."
                         )));
                     } else if !look {
-                        self.done(Err("The iPhone was unplugged. Check the cable and try again.".into()));
+                        self.done(Err("The iPhone was unplugged. Check the cable.".into()));
                     }
                     break;
                 }
@@ -719,14 +718,14 @@ impl Hands {
                 Err(_) if look => self.change(|s| s.job = None),
                 Ok(Some(phone)) => self.done_with(this, phone),
                 Err(e) if doomed.is_some() => self.done(Err(format!(
-                    "The iPhone did not say if {} was deleted. Scan again to know. ({})",
+                    "The iPhone did not say if {} was deleted. Scan again. ({})",
                     doomed.unwrap_or_default(),
                     explain(&e)
                 ))),
                 Err(e) => self.done_with(
                     this,
                     Err(format!(
-                        "Could not read the iPhone. Check the cable, unlock it and try again. ({})",
+                        "Could not read the iPhone. Unlock it and check the cable. ({})",
                         explain(&e)
                     )),
                 ),
@@ -1123,11 +1122,11 @@ impl Installed {
             let id = text(a, "CFBundleIdentifier");
             let user = text(a, "ApplicationType") == "User" && !id.is_empty();
             ids.entry(shown_name(&id, &app_name(a)).to_owned())
-                .and_modify(|before| *before = Err("Two apps have this name."))
+                .and_modify(|before| *before = Err("Two apps have this name"))
                 .or_insert(if user {
                     Ok(id)
                 } else {
-                    Err("It came with iOS. It cannot be deleted from here.")
+                    Err("It came with iOS")
                 });
         }
         Self {
@@ -1138,7 +1137,7 @@ impl Installed {
 
     pub fn app(&self, name: &str) -> Result<Doomed, &'static str> {
         let id = self.ids.get(name).cloned();
-        let id = id.unwrap_or(Err("The iPhone does not have it as an app."))?;
+        let id = id.unwrap_or(Err("The iPhone does not show it as an app"))?;
         Ok(Doomed {
             udid: self.udid.clone(),
             name: name.into(),
@@ -1740,7 +1739,6 @@ mod tests {
             for &c in &p.tree[0].children {
                 println!("  {:>14}  {}", p.tree[c].size, p.tree[c].name);
             }
-            println!("  {:?}", p.notices);
             // Nothing is deleted: it only counts the ones that could be.
             let ours = p.installed.as_ref().unwrap();
             let kids = |id: u32| p.tree[id].children.iter();

@@ -9,10 +9,24 @@ use crate::{
 pub struct Step {
     /// Where to go on the phone. Empty when there is nowhere to go.
     pub route: String,
+    /// What is good to know there, or why there is nowhere to go.
     pub words: &'static str,
 }
 
 const STORAGE: [&str; 3] = ["Settings", "General", "iPhone Storage"];
+/// What is inside of the block that nobody explains.
+const HIDDEN_BY_IOS: &str = "Only the full report shows what is inside";
+const HIDDEN_BY_ANDROID: &str = "Android does not show what is inside";
+
+/// In one line, what a block is, when its name is not enough.
+pub fn what_it_is(phone: &Phone, id: Id) -> Option<&'static str> {
+    match (phone.tree[id].kind, phone.source) {
+        (Kind::Rest, Source::Cable) => Some(HIDDEN_BY_IOS),
+        (Kind::Rest, Source::Android) => Some(HIDDEN_BY_ANDROID),
+        (Kind::Rest, _) => Some("The report does not say what this is"),
+        _ => None,
+    }
+}
 
 pub fn how_to_delete(phone: &Phone, id: Id) -> Vec<Step> {
     let tree = &phone.tree;
@@ -27,72 +41,44 @@ pub fn how_to_delete(phone: &Phone, id: Id) -> Vec<Step> {
     match tree[group].kind {
         Kind::Photos | Kind::Video => photos(name(2)),
         Kind::Apps => apps(name(2), name(3)),
-        Kind::Cloud => vec![
-            step(
-                &["Files", "iCloud Drive"],
-                "Hold the file and tap Remove Download. It frees the space, and the file stays in iCloud.",
-            ),
-            only("Delete, instead, takes it away from iCloud and from your other devices too."),
-        ],
-        Kind::Ios => vec![only("This is iOS itself. It cannot be deleted.")],
-        Kind::System if name(2) == STUCK => vec![only(
-            "It cannot be deleted by hand. It was left there by a bug that Apple fixed in iOS 26.1.",
+        Kind::Cloud => vec![step(
+            &["Files", "iCloud Drive", "Remove Download"],
+            "The file stays in iCloud. Delete takes it away from there and from your other devices too.",
         )],
-        Kind::System => vec![only(
-            "It cannot be deleted by hand. iOS removes a part by itself when space runs low.",
-        )],
-        Kind::Other => {
-            let app = match name(2) {
-                "Music" => "Music",
-                "Voice memos" => "Voice Memos",
-                "Books" => "Books",
-                _ => {
-                    return vec![only(
-                        "This program does not know where on the iPhone it can be deleted.",
-                    )];
-                }
-            };
-            vec![step(&[app], "It can be deleted in that app.")]
+        Kind::Ios => vec![only("It cannot be deleted")],
+        Kind::System if name(2) == STUCK => {
+            vec![only("Left by a bug that Apple fixed in iOS 26.1")]
         }
-        Kind::Rest if phone.source == Source::Cable => {
-            vec![only("Open the full report to see what is inside.")]
-        }
-        Kind::Rest => vec![only("The report does not say what this is.")],
+        Kind::System => vec![only("Only iOS can delete it")],
+        Kind::Other => match name(2) {
+            "Music" => vec![step(&["Music"], "")],
+            "Voice memos" => vec![step(&["Voice Memos"], "")],
+            "Books" => vec![step(&["Books"], "")],
+            _ => vec![],
+        },
+        Kind::Rest => what_it_is(phone, id).map(only).into_iter().collect(),
     }
 }
 
 fn photos(part: &str) -> Vec<Step> {
-    let find = match part {
-        LIVE => "This is the part of a Live Photo that moves. It goes away with the photo.",
+    let words = match part {
+        LIVE => {
+            "It goes away with its photo. It takes its space until Recently Deleted is emptied."
+        }
         "" | "Photos" | "Videos" => {
-            "Delete it there. Swipe up on a photo to see its name. With iCloud Photos, it is \
-             deleted from your other devices too."
+            "It takes its space until Recently Deleted is emptied. With iCloud Photos, it goes away from \
+             your other devices too."
         }
-        _ => {
-            return vec![only(
-                "iOS makes this for the Photos app. It cannot be deleted by hand.",
-            )];
-        }
+        _ => return vec![only("Only iOS can delete it")],
     };
-    vec![
-        step(&["Photos"], find),
-        step(
-            &["Photos", "Collections", "Utilities", "Recently Deleted"],
-            "Empty it too. Until then, what you delete still takes its space, for up to 30 days.",
-        ),
-    ]
+    vec![step(&["Photos", "Recently Deleted"], words)]
 }
 
 /// `part` is what is chosen inside of the app, if it is not all of it.
 fn apps(app: &str, part: &str) -> Vec<Step> {
     let settings = |words| step(&[&STORAGE[..], &[app]].concat(), words);
     match app {
-        "" => {
-            return vec![step(
-                &STORAGE,
-                "All the apps are there. Tap one to delete it.",
-            )];
-        }
+        "" => return vec![step(&STORAGE, "")],
         "Messages" => return vec![settings("The biggest attachments can be deleted there.")],
         "Safari" => {
             let route = [
@@ -103,73 +89,43 @@ fn apps(app: &str, part: &str) -> Vec<Step> {
             ];
             return vec![step(&route, "It also closes the sessions of the websites.")];
         }
-        _ if app.starts_with("com.apple.") => {
-            return vec![only("It is a part of iOS. It cannot be deleted by hand.")];
-        }
+        _ if app.starts_with("com.apple.") => return vec![only("It is a part of iOS")],
         _ if app.starts_with(UNKNOWN) => {
             return vec![only(
-                "The report does not say which app this is. Open it again with the iPhone \
-                 plugged in to see the names.",
+                "To see its name, open the report with the iPhone plugged in",
             )];
         }
         _ => {}
     }
-    if part == "App" {
-        return vec![settings(
-            "Offload App removes only this and keeps the data. Delete App removes both.",
-        )];
+    let all = settings("Offload App keeps the data. Delete App does not.");
+    if part != "App" && app.starts_with("WhatsApp") {
+        return vec![step(&[app, "Storage and data", "Manage storage"], ""), all];
     }
-    let inside = if app.starts_with("WhatsApp") {
-        step(
-            &[app, "Storage and data", "Manage storage"],
-            "Choose what to delete, chat by chat.",
-        )
-    } else {
-        step(
-            &[app],
-            "Some apps can clear their downloads or their cache in their own settings.",
-        )
-    };
-    let all = "Delete App removes the app with all its data. Offload App keeps the data.";
-    vec![inside, settings(all)]
+    vec![all]
 }
 
 /// The names in the settings change with who made the phone, but not by much.
 fn android(group: Kind, app: &str) -> Vec<Step> {
     match group {
-        Kind::Photos | Kind::Video => vec![only(
-            "Delete it in the app where you see your photos, and empty its bin too: until then, it still \
-             takes its space. If they are synced with the cloud, it can be deleted from there too.",
+        Kind::Photos | Kind::Video => vec![step(
+            &["Photos", "Bin"],
+            "It takes its space until the bin is emptied. If it is synced with the cloud, it can go away from \
+             there too.",
         )],
-        Kind::Apps if app.is_empty() => vec![step(
-            &["Settings", "Apps"],
-            "Tap an app to see how much it takes, and to uninstall it.",
-        )],
+        Kind::Apps if app.is_empty() => vec![step(&["Settings", "Apps"], "")],
         Kind::Apps => {
-            let inside = if app.starts_with("WhatsApp") {
-                step(
-                    &[app, "Settings", "Storage and data", "Manage storage"],
-                    "Choose what to delete, chat by chat.",
-                )
-            } else {
-                step(
-                    &[app],
-                    "Some apps can clear their downloads in their own settings.",
-                )
-            };
-            let all = "Clear cache only removes what the app can make again. Clear storage or data removes \
-                       everything that it has, and its sessions.";
-            vec![inside, step(&["Settings", "Apps", app, "Storage"], all)]
+            let all = step(
+                &["Settings", "Apps", app, "Storage"],
+                "Clear cache keeps the data and the sessions. Clear data does not.",
+            );
+            if app.starts_with("WhatsApp") {
+                let route = [app, "Settings", "Storage and data", "Manage storage"];
+                return vec![step(&route, ""), all];
+            }
+            vec![all]
         }
-        Kind::Rest => vec![step(
-            &["Settings", "Storage"],
-            "The phone says there how much the apps and the system take. An app is uninstalled in \
-             Settings › Apps.",
-        )],
-        _ => vec![step(
-            &["Files"],
-            "Delete it in the app of files of the phone. If you do not know what it is, an app could need it.",
-        )],
+        Kind::Rest => vec![only(HIDDEN_BY_ANDROID), step(&["Settings", "Storage"], "")],
+        _ => vec![step(&["Files"], "")],
     }
 }
 
@@ -203,11 +159,8 @@ mod tests {
             let routes = steps.into_iter().map(|s| s.route);
             routes.filter(|r| !r.is_empty()).collect::<Vec<_>>()
         };
-        let deleted = "Photos › Collections › Utilities › Recently Deleted";
-        assert_eq!(
-            routes(&["Photos and videos", "Videos"]),
-            ["Photos", deleted]
-        );
+        let deleted = ["Photos › Recently Deleted"];
+        assert_eq!(routes(&["Photos and videos", "Videos"]), deleted);
         let thumbnails = "Thumbnails and Photos data";
         assert!(routes(&["Photos and videos", thumbnails]).is_empty());
         assert_eq!(
@@ -221,7 +174,7 @@ mod tests {
             routes(&["Apps", "Spotify", "App"]),
             ["Settings › General › iPhone Storage › Spotify"]
         );
-        let drive = ["Files › iCloud Drive"];
+        let drive = ["Files › iCloud Drive › Remove Download"];
         assert_eq!(routes(&["iCloud Drive", "Work", "talk.key"]), drive);
         assert!(routes(&["System Data", STUCK]).is_empty());
         assert!(routes(&["iOS"]).is_empty());
@@ -241,7 +194,7 @@ mod tests {
             );
             steps.into_iter().map(|s| s.route).collect::<Vec<_>>()
         };
-        assert_eq!(routes(&["Photos and videos", "Videos"]), [""]);
+        assert_eq!(routes(&["Photos and videos", "Videos"]), ["Photos › Bin"]);
         assert_eq!(routes(&[APPS]), ["Settings › Apps"]);
         assert_eq!(
             routes(&[APPS, "WhatsApp", "Media"]),
@@ -251,6 +204,6 @@ mod tests {
             ]
         );
         assert_eq!(routes(&["Other files", "loose.zip"]), ["Files"]);
-        assert_eq!(routes(&[HIDDEN]), ["Settings › Storage"]);
+        assert_eq!(routes(&[HIDDEN]), ["", "Settings › Storage"]);
     }
 }

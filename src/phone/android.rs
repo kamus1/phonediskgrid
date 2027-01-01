@@ -36,7 +36,7 @@ struct Served<'a, A> {
     androids: &'a Androids<A>,
 }
 
-const UNPLUGGED: &str = "The phone was unplugged. Check the cable and try again.";
+const UNPLUGGED: &str = "The phone was unplugged. Check the cable.";
 
 type Errand<A> = Box<dyn FnOnce(&mut Files<A>) + Send>;
 
@@ -345,7 +345,7 @@ impl Hands {
             Ok(Err(why)) => self.done(Err(format!("{name} was not deleted: {why}."))),
             Err(e) => {
                 self.done(Err(format!(
-                    "The phone did not say if {name} was deleted. Plug it in and scan again to know. ({e})"
+                    "The phone did not say if {name} was deleted. Scan again. ({e})"
                 )));
                 return false;
             }
@@ -672,7 +672,7 @@ mod tests {
             desk.plug(&[]);
             desk.until(|me| me.link.status().error.is_some()).await;
             let error = desk.link.status().error.take().unwrap();
-            assert!(error.contains("scan again to know"), "{error}");
+            assert!(error.contains("did not say if"), "{error}");
             desk.phone.change(|p| p.stuck = false);
         });
     }

@@ -164,17 +164,17 @@ fn the_list_of_biggest_files() {
 #[test]
 fn the_card_says_where_a_file_is_and_how_to_delete_it() {
     let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(example(1)));
-    assert!(h.query_by_label("How to delete it").is_none());
+    assert!(h.query_by_label("Delete it on the phone").is_none());
     h.get_by_label("Biggest files").click();
     h.run();
     h.get_by_label("talk.key").click();
     h.run();
     h.get_by_label("About talk.key");
-    h.get_by_label("Files › iCloud Drive");
+    h.get_by_label("Files › iCloud Drive › Remove Download");
     let path = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Work/talk.key";
     h.get_by_label(path);
     shot(&mut h, "card-file-dark");
-    h.get_by_label("Copy").click();
+    h.get_by_label("Copy path").click();
     h.step();
     let copied = OutputCommand::CopyText(path.into());
     let all = |h: &Window| h.output().platform_output.commands.clone();
@@ -187,7 +187,7 @@ fn the_card_says_where_a_file_is_and_how_to_delete_it() {
     // Another click leaves it, and at the top there is nothing to tell.
     h.get_by_label("talk.key").click();
     h.run();
-    assert!(h.query_by_label("How to delete it").is_none());
+    assert!(h.query_by_label("Delete it on the phone").is_none());
 
     // Inside of an app, the card is about the app, in its two folders.
     h.get_by_label("Contents").click();
@@ -271,7 +271,6 @@ fn the_list_opens_folders_in_place_and_keeps_the_view() {
     h.state_mut().show(scanned());
     h.run();
     h.get_by_label("Sort by items");
-    h.get_by_label("What is in the grey block?");
     shot(&mut h, "list-cable-dark");
 }
 
@@ -283,7 +282,7 @@ fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
     h.run();
     h.get_by_label("100APPLE/IMG_0529V.MOV").click();
     h.run();
-    h.get_by_label("Plug the phone in to see it.");
+    h.get_by_label("Plug the phone in");
     shot(&mut h, "picture-unplugged-dark");
     assert!(desk.wanted().is_empty());
 
@@ -334,7 +333,7 @@ fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
     h.run_steps(3);
     desk.give(desk.wanted()[0].clone(), None);
     h.run();
-    h.get_by_label("This phone has no picture of it.");
+    h.get_by_label("No picture");
 }
 
 #[test]
@@ -343,14 +342,14 @@ fn every_state_of_the_cable_says_what_to_do() {
     for (cable, words, name) in [
         (
             Cable::NoService,
-            "An iPhone needs Apple's USB service",
+            if cfg!(windows) {
+                "An iPhone needs Apple Devices"
+            } else {
+                "An iPhone needs usbmuxd"
+            },
             "missing",
         ),
-        (
-            Cable::Unplugged,
-            "Plug the phone in with the cable",
-            "unplugged",
-        ),
+        (Cable::Unplugged, "Plug the phone in", "unplugged"),
         (
             Cable::Transfer,
             "Choose \"File transfer\" on the phone",
@@ -358,11 +357,7 @@ fn every_state_of_the_cable_says_what_to_do() {
         ),
         (Cable::Trust, "Tap \"Trust\" on the iPhone", "trust"),
         (Cable::Locked, "Unlock the iPhone", "locked"),
-        (
-            Cable::Denied,
-            "The iPhone did not give permission",
-            "denied",
-        ),
+        (Cable::Denied, "Plug the iPhone in again", "denied"),
         (
             Cable::Failed("no".into()),
             "Could not connect to the phone",
@@ -372,7 +367,7 @@ fn every_state_of_the_cable_says_what_to_do() {
         h.state_mut().link.status().cable = cable;
         h.run();
         h.get_by_label(words);
-        h.get_by_label("Choose file");
+        h.get_by_label("Full report");
         shot(&mut h, &format!("cable-{name}"));
     }
 }
@@ -407,10 +402,10 @@ fn it_scans_by_itself_and_opens_the_report_of_the_iphone() {
 
     h.state_mut().show(scanned());
     h.run();
-    h.get_by_label("What is in the grey block?");
-    h.get_by_label("Get the full report").click();
+    h.get_by_label("Full report").click();
     h.run();
-    h.get_by_label("How to make the full report");
+    h.get_by_label("How to make one").click();
+    h.run();
     shot(&mut h, "steps-light");
     h.get_by_label("Got it").click();
     h.run();
@@ -421,15 +416,14 @@ fn it_scans_by_itself_and_opens_the_report_of_the_iphone() {
         size: 18_740_562,
         date: chrono::DateTime::from_timestamp_nanos(1_798_600_000_000_000_000).into(),
     };
+    let name = found.date.format("%-d %b %Y, %H:%M").to_string();
     h.state_mut().link.status().reports = Some(vec![found]);
     h.run();
     h.get_by_label("Full report").click();
     h.run();
     h.get_by_label("Choose a file…");
     shot(&mut h, "menu-light");
-    h.key_press(Key::Escape);
-    h.run();
-    h.get_by_label("Open the full report").click();
+    h.get_by_label(&name).click();
     h.run();
     assert!(matches!(orders.try_recv(), Ok(Order::Open(f)) if f.size == 18_740_562));
 
@@ -448,7 +442,7 @@ fn only_the_red_button_deletes_an_app() {
     let open = |h: &Window| h.query_by_label("Delete Game?").is_some();
     let ask = |h: &mut Window| {
         options(h, "Game");
-        h.get_by_label("Delete Game…").click();
+        h.get_by_label("Delete…").click();
         h.run();
         assert!(open(h));
         assert!(h.query_by_label("Options of Game").is_none());
@@ -518,7 +512,7 @@ fn only_the_red_button_deletes_an_app() {
     h.run_steps(5);
     h.get_by_label("Deleting Game");
     options(&mut h, "Game");
-    h.get_by_label("Wait until the iPhone has been read.");
+    h.get_by_label("The iPhone is being read");
     h.key_press(Key::Escape);
     h.run_steps(2);
 
@@ -574,7 +568,7 @@ fn a_photo_is_deleted_after_seeing_it() {
     while orders.try_recv().is_ok() {}
     h.get_by_label("68 GB");
     options(&mut h, "Photos and videos");
-    h.get_by_label("Choose one photo or one video.");
+    h.get_by_label("Choose one photo or video");
     h.key_press(Key::Escape);
     h.run();
     h.get_by_label("Biggest files").click();
@@ -593,7 +587,7 @@ fn a_photo_is_deleted_after_seeing_it() {
         row.map(|r| r.rect().top())
     };
     options(&mut h, "100APPLE/IMG_0050.HEIC");
-    h.get_by_label("Delete IMG_0050.HEIC…").click();
+    h.get_by_label("Delete…").click();
     h.run_steps(40);
     h.get_by_label("Delete IMG_0050.HEIC?");
     let wanted = h.state().link.desk.wanted();
@@ -637,6 +631,17 @@ fn a_photo_is_deleted_after_seeing_it() {
 }
 
 #[test]
+fn the_note_of_the_grey_block_says_what_it_is() {
+    let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(scanned()));
+    let words = "Only the full report shows what is inside";
+    assert!(h.query_by_label(words).is_none());
+    h.hover_at(eframe::egui::pos2(150.0, 400.0));
+    h.run_steps(40);
+    h.get_by_label(words);
+    shot(&mut h, "hover-grey-dark");
+}
+
+#[test]
 fn what_cannot_be_deleted_says_why() {
     let (mut h, _orders) = among_apps(Theme::Light);
     // From inside of an app, it says that all of it goes away.
@@ -652,27 +657,23 @@ fn what_cannot_be_deleted_says_why() {
     }
     let why = |h: &mut Window, name: &str, words: &str| {
         options(h, name);
-        assert!(h.query_by_label(&format!("Delete {name}…")).is_none());
+        assert!(h.query_by_label("Delete…").is_none());
         h.get_by_label("Delete, not available");
         h.get_by_label(words);
     };
-    why(
-        &mut h,
-        "Maps",
-        "It came with iOS. It cannot be deleted from here.",
-    );
+    why(&mut h, "Maps", "It came with iOS");
     shot(&mut h, "options-grey-light");
     h.key_press(Key::Escape);
     h.run();
-    why(&mut h, "Spotify", "The iPhone does not have it as an app.");
+    why(&mut h, "Spotify", "The iPhone does not show it as an app");
     h.key_press(Key::Escape);
     h.run();
     h.state_mut().link.status().udid = "two".into();
-    why(&mut h, "Game", "This is not the iPhone that is plugged in.");
+    why(&mut h, "Game", "Another iPhone is plugged in");
     h.key_press(Key::Escape);
     h.run();
     h.state_mut().link.status().cable = Cable::Unplugged;
-    why(&mut h, "Game", "Plug the iPhone in to delete it.");
+    why(&mut h, "Game", "Plug the iPhone in");
     h.key_press(Key::Escape);
     h.run();
 
@@ -681,26 +682,26 @@ fn what_cannot_be_deleted_says_why() {
     h.state_mut().link.status().udid = "one".into();
     h.run();
     options(&mut h, "Game");
-    h.get_by_label("Delete Game…").click();
+    h.get_by_label("Delete…").click();
     h.run_steps(40);
     h.get_by_label("Delete");
     h.state_mut().link.status().cable = Cable::Unplugged;
     h.run();
     assert!(h.query_by_label("Delete").is_none());
-    h.get_by_label("Plug the iPhone in to delete it.");
+    h.get_by_label("Plug the iPhone in");
 
     // Made-up data, and a photo.
     let (mut h, _orders) = window(Theme::Light, NORMAL, Some(example(1)));
     options(&mut h, "iCloud Drive");
-    h.get_by_label("This is deleted on the iPhone, in Files.");
+    h.get_by_label("Only on the iPhone, in Files");
 }
 
 #[test]
 fn the_menu_opens_copies_and_changes_the_view() {
     let (mut h, _orders) = window(Theme::Light, NORMAL, Some(example(1)));
     options(&mut h, "Apps");
-    h.get_by_label("Choose one of the apps.");
-    assert!(h.query_by_label("Copy the path").is_none());
+    h.get_by_label("Choose one app");
+    assert!(h.query_by_label("Copy path").is_none());
     h.get_by_label("Open").click();
     h.run();
     options(&mut h, "WhatsApp");
@@ -716,14 +717,16 @@ fn the_menu_opens_copies_and_changes_the_view() {
     h.run();
     options(&mut h, "Spotify");
     assert!(h.query_by_label("Options of WhatsApp").is_none());
-    h.get_by_label("This is made-up data.");
-    h.get_by_label("Copy the path").click();
+    h.get_by_label("This is only an example");
+    // The card has a button for it too.
+    let all = h.get_all_by_label("Copy path");
+    all.min_by_key(|n| n.rect().left() as i32).unwrap().click();
     h.step();
     h.run_steps(2);
     h.get_by_label("Copied");
     h.run();
     options(&mut h, "Spotify");
-    h.get_by_label("See it in the list").click();
+    h.get_by_label("Show in list").click();
     h.run();
     h.get_by_label("Close Spotify");
     h.get_by_label("About Spotify");
@@ -732,7 +735,7 @@ fn the_menu_opens_copies_and_changes_the_view() {
     options(&mut h, "WhatsApp");
     h.get_by_label("About WhatsApp");
     shot(&mut h, "options-list-light");
-    h.get_by_label("See it in the grid").click();
+    h.get_by_label("Show in grid").click();
     h.run();
     h.get_by_label("About WhatsApp").click_secondary();
     h.run();
@@ -745,7 +748,7 @@ fn the_menu_opens_copies_and_changes_the_view() {
     let map = h.get_by_label("Map of the used space").rect();
     h.get_by_label("Map of the used space").click_secondary();
     h.run();
-    h.get_by_label("See it in the list");
+    h.get_by_label("Show in list");
     assert!(map.width() > 300.0);
     shot(&mut h, "options-map-light");
 }
@@ -906,28 +909,16 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.run();
     while orders.try_recv().is_ok() {}
     h.get_by_label("Ana's phone");
-    h.get_by_label("Google Pixel 8 · Android");
-    h.get_by_label("What is in the grey block?");
     // The report is only of iPhones.
     assert!(h.query_by_label("Full report").is_none());
-    assert!(h.query_by_label("Get the full report").is_none());
     h.get_by_label("Scan again");
     shot(&mut h, "android-dark");
 
     // Only one file can be deleted each time, and it says why.
     for (name, why) in [
-        (
-            APPS,
-            "Choose one file. A folder cannot be deleted from here.",
-        ),
-        (
-            HIDDEN,
-            "Android does not let a computer see what is inside, nor delete it.",
-        ),
-        (
-            "Photos and videos",
-            "Choose one file. A folder cannot be deleted from here.",
-        ),
+        (APPS, "Choose one file"),
+        (HIDDEN, "Android does not allow it"),
+        ("Photos and videos", "Choose one file"),
     ] {
         options(&mut h, name);
         h.get_by_label(why);
@@ -938,9 +929,7 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.get_all_by_label(APPS).next().unwrap().click();
     h.run();
     options(&mut h, "WhatsApp");
-    h.get_by_label(
-        "An app is uninstalled on the phone. From here, only its files can be deleted, one by one.",
-    );
+    h.get_by_label("Uninstall it on the phone");
     shot(&mut h, "android-menu-dark");
     // One closes the menu, and the other goes back to the top.
     for _ in 0..2 {
@@ -953,7 +942,7 @@ fn an_android_phone_is_shown_in_the_same_window() {
     h.run();
     h.get_by_label("poster.jpg").click();
     h.run();
-    h.get_by_label("Where it is on the phone");
+    h.get_by_label("Photos › Bin");
     h.get_by_label("Internal shared storage/Pictures/poster.jpg");
     let desk = h.state().link.desk.clone();
     let wanted = desk.wanted();
@@ -969,21 +958,15 @@ fn an_android_phone_is_shown_in_the_same_window() {
 
     // It is deleted after a question that says where it is.
     options(&mut h, "poster.jpg");
-    h.get_by_label("Delete poster.jpg…").click();
+    h.get_by_label("Delete…").click();
     h.run_steps(40);
     h.get_by_label("Delete poster.jpg?");
-    h.get_by_label_contains(
-        "in Internal shared storage/Pictures. It is deleted at once, without going to any bin",
-    );
+    h.get_by_label_contains("in Internal shared storage/Pictures. It cannot be recovered.");
     shot(&mut h, "android-question-dark");
     // The phone can be unplugged, or another one plugged in, while the question is there.
     for (cable, udid, why) in [
-        (Cable::Unplugged, "A1", "Plug the phone in to delete it."),
-        (
-            Cable::Ready,
-            "B2",
-            "This is not the phone that is plugged in.",
-        ),
+        (Cable::Unplugged, "A1", "Plug the phone in"),
+        (Cable::Ready, "B2", "Another phone is plugged in"),
     ] {
         let mut status = h.state_mut().link.status();
         (status.cable, status.udid) = (cable, udid.into());
@@ -1009,9 +992,9 @@ fn an_android_phone_is_shown_in_the_same_window() {
 
     // One of an app says of which one.
     options(&mut h, "notes.db");
-    h.get_by_label("Delete notes.db…").click();
+    h.get_by_label("Delete…").click();
     h.run_steps(40);
-    h.get_by_label_contains("It is a file of com.example.notes, that could miss it.");
+    h.get_by_label_contains("com.example.notes could need it.");
     shot(&mut h, "android-question-app-dark");
     h.key_press(Key::Escape);
     h.run();
@@ -1037,7 +1020,7 @@ fn another_phone_is_chosen_in_the_settings() {
         // Before anything is plugged in.
         h.get_by_label("Settings").click();
         h.run();
-        h.get_by_label("No phone is plugged in.");
+        h.get_by_label("No phone is plugged in");
         h.key_press(Key::Escape);
         h.run();
         {
@@ -1063,7 +1046,6 @@ fn another_phone_is_chosen_in_the_settings() {
         h.run_steps(4);
         h.get_by_label("Settings").click();
         h.run_steps(8);
-        h.get_by_label("Another phone can be chosen when this ends.");
         shot(&mut h, &format!("settings-busy-{look}"));
         h.get_by_label_contains("POCO X3 NFC").click();
         h.run_steps(8);
@@ -1273,7 +1255,7 @@ fn the_pictures_of_the_page() {
     if camera::AVAILABLE {
         options(&mut h, "101APPLE/IMG_1843.MOV");
         shot(&mut h, "page-menu");
-        h.get_by_label("Delete IMG_1843.MOV…").click();
+        h.get_by_label("Delete…").click();
         h.run_steps(40);
         shot(&mut h, "page-question");
     }

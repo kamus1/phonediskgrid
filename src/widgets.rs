@@ -136,22 +136,6 @@ pub fn button(ui: &mut Ui, name: &str, main: bool, p: &Palette) -> Response {
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A small button, for the inside of a card.
-pub fn small_button(ui: &mut Ui, name: &str, p: &Palette) -> Response {
-    let words = ui
-        .painter()
-        .layout_no_wrap(name.into(), strong(12.5), p.ink);
-    let (rect, r) = ui.allocate_exact_size(words.size() + vec2(16.0, 8.0), Sense::click());
-    describe(&r, Role::Button, name);
-    let over = r.hovered() || r.has_focus();
-    let line = Stroke::new(1.0, if over { p.muted } else { p.line });
-    ui.painter()
-        .rect(rect, 6, p.raised, line, StrokeKind::Inside);
-    ui.painter()
-        .galley(rect.center() - words.size() / 2.0, words, p.ink);
-    r.on_hover_cursor(CursorIcon::PointingHand)
-}
-
 /// A line of a menu, with something small at its right.
 pub fn menu_row(ui: &mut Ui, name: &str, note: &str, p: &Palette) -> Response {
     let words = ui.painter().layout_no_wrap(name.into(), text(13.5), p.ink);

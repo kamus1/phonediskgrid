@@ -12,10 +12,6 @@ Data, because the settings of the iPhone also show them apart. Over the cable iO
 - **WHEN** a file of iCloud Drive takes no space on the iPhone
 - **THEN** it is not shown
 
-#### Scenario: Over the cable
-- **WHEN** the iPhone is scanned over the cable
-- **THEN** the window says that iCloud Drive is part of the grey block
-
 ## MODIFIED Requirements
 
 ### Requirement: Map of used space

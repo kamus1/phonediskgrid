@@ -6,8 +6,8 @@ under another name, and copy it with one click.
 
 #### Scenario: Choose a file
 - **WHEN** a file is clicked in the map or in the list
-- **THEN** a card shows its name, its size and its whole path, and the file stays marked until it is
-  clicked again or another one is chosen
+- **THEN** a card shows its name, its size and its path, and the file stays marked until it is clicked again or another
+  one is chosen
 
 #### Scenario: Inside a folder
 - **WHEN** a block is open and no file is chosen
@@ -26,19 +26,20 @@ under another name, and copy it with one click.
 - **THEN** the card shows no path
 
 ### Requirement: How to delete it
-The card SHALL say where on the iPhone the chosen thing can be deleted, step by step, and what else goes away with it.
+The card SHALL say where on the iPhone the chosen thing can be deleted. What else goes away with it is in the note that
+appears when pointing at it.
 
 #### Scenario: Photo or video
 - **WHEN** a photo or a video is chosen
-- **THEN** the card says to delete it in Photos and to empty Recently Deleted, because until then it takes the same space
+- **THEN** the card says to delete it in Photos and then in Recently Deleted, because until then it takes the same space
 
 #### Scenario: App
 - **WHEN** an app or something of an app is chosen
-- **THEN** the card says where its storage is in the settings, and what deleting and offloading the app keep
+- **THEN** the card says where its storage is in the settings, and its note what deleting and offloading the app keep
 
 #### Scenario: iCloud Drive
 - **WHEN** a file of iCloud Drive is chosen
-- **THEN** the card tells apart removing the download, which keeps it in iCloud, from deleting it everywhere
+- **THEN** the card says how to remove the download, which keeps it in iCloud, and its note that deleting it does not
 
 #### Scenario: Cannot be deleted
 - **WHEN** something of iOS or of System Data is chosen

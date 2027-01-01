@@ -8,13 +8,13 @@ use eframe::egui::{
 };
 
 use crate::{
-    menu::Outside,
+    menu::{Mark, Outside, mark_button},
     mtp,
     phone::{Cable, Doomed, Found, Job, Link, Order, Plugged, What, Which},
     pictures::Album,
     theme::{Palette, strong, text},
     tree::{Kind, Source, count_text, example, size_text},
-    viewer::{Viewer, Want},
+    viewer::Viewer,
     widgets::{self, button, describe, menu_row, progress},
 };
 
@@ -186,22 +186,8 @@ impl App {
                     ui.label(RichText::new("PhoneDiskGrid").font(strong(20.0)));
                 }
                 Some(v) => {
-                    ui.label(RichText::new(&v.phone.name).font(strong(20.0)));
-                    ui.add_space(2.0);
-                    ui.label(muted(&v.phone.about));
-                    ui.add_space(4.0);
-                    let words = match v.phone.source {
-                        Source::Cable | Source::Android => "Over the cable",
-                        Source::Report => "Full report",
-                        Source::Example => "Made-up data",
-                    };
-                    let painter = ui.painter();
-                    let tag = painter.layout_no_wrap(words.into(), text(12.0), p.muted);
-                    let size = tag.size() + vec2(16.0, 7.0);
-                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                    ui.painter().rect_filled(rect, 20, p.panel);
-                    let at = rect.center() - tag.size() / 2.0;
-                    ui.painter().galley(at, tag, p.muted);
+                    let name = RichText::new(&v.phone.name).font(strong(20.0));
+                    ui.label(name).on_hover_text(&v.phone.about);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -229,7 +215,9 @@ impl App {
                         .align(egui::RectAlign::BOTTOM_END);
                     menu.show(|ui| ask = self.report_menu(ui, now, p));
                 }
-                if now.cable == Cable::Ready && button(ui, "Scan again", false, p).clicked() {
+                if now.cable == Cable::Ready
+                    && mark_button(ui, Mark::Again, "Scan again", 32.0, p).clicked()
+                {
                     ask = Some(Ask::Scan);
                 }
             });
@@ -242,7 +230,7 @@ impl App {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.set_width(300.0);
         for found in now.reports.iter().take(5) {
-            let name = format!("On the iPhone, {}", found.date.format("%-d %b %Y, %H:%M"));
+            let name = found.date.format("%-d %b %Y, %H:%M").to_string();
             if menu_row(ui, &name, &size_text(found.size), p).clicked() {
                 ask = Some(Ask::Report(found.clone()));
             }
@@ -289,7 +277,7 @@ impl App {
     /// Before there is something to show.
     fn start(&self, ui: &mut Ui, now: &Now, p: &Palette) -> Option<Ask> {
         let mut ask = None;
-        let tall = 400.0;
+        let tall = 340.0;
         ui.add_space(((ui.available_height() - tall) / 2.4).max(8.0));
         ui.vertical_centered(|ui| {
             ui.set_max_width(520.0);
@@ -307,7 +295,9 @@ impl App {
                 None => state(&now.cable),
             };
             ui.label(RichText::new(title).font(strong(22.0)));
-            ui.label(RichText::new(words).font(text(15.0)).color(p.muted));
+            if !words.is_empty() {
+                ui.label(RichText::new(words).font(text(15.0)).color(p.muted));
+            }
             if let Some(job) = &now.job {
                 ui.add_space(8.0);
                 progress(ui, 260.0, told(job).1, p);
@@ -326,25 +316,12 @@ impl App {
                 }
             }
 
-            ui.add_space(26.0);
-            let (line, _) = ui.allocate_exact_size(vec2(320.0, 1.0), Sense::hover());
-            ui.painter().rect_filled(line, 0, p.line);
-            ui.add_space(18.0);
-            let drop = if cfg!(target_os = "linux") {
-                "Already have Apple's full report?"
-            } else {
-                "Already have Apple's full report? Drop it here, or choose it."
-            };
-            ui.label(RichText::new(drop).font(text(14.0)).color(p.muted));
-            ui.add_space(4.0);
-            ui.allocate_ui(vec2(312.0, 34.0), |ui| {
+            ui.add_space(34.0);
+            ui.allocate_ui(vec2(200.0, 34.0), |ui| {
                 ui.horizontal(|ui| {
-                    if button(ui, "Choose file", false, p).clicked() {
-                        ask = Some(Ask::Choose);
-                    }
-                    if button(ui, "How to make it", false, p).clicked() {
-                        ask = Some(Ask::Steps);
-                    }
+                    let r = button(ui, "Full report", false, p);
+                    let menu = egui::Popup::menu(&r).gap(6.0);
+                    menu.show(|ui| ask = ask.take().or(self.report_menu(ui, now, p)));
                     if button(ui, "Example", false, p).clicked() {
                         ask = Some(Ask::Example);
                     }
@@ -365,20 +342,17 @@ impl App {
         let shown = window.show(ctx, |ui| {
             ui.set_width(470.0);
             ui.spacing_mut().item_spacing.y = 10.0;
-            ui.label(RichText::new("How to make the full report").font(strong(18.0)));
-            let words = "Apple makes it on the iPhone itself, with every file in it. It takes about \
-                         20 minutes and needs around 2 GB of free space.";
+            ui.label(RichText::new("Full report").font(strong(18.0)));
+            let words = "Apple makes it on the iPhone. It takes 20 minutes and 2 GB.";
             ui.label(RichText::new(words).font(text(13.5)).color(p.muted));
             ui.add_space(4.0);
             for (i, step) in [
-                "In Safari, on the iPhone, open developer.apple.com/feedback-assistant/profiles-and-logs \
-                 and sign in with your Apple account.",
-                "Find \"Disk Space Diagnostics (FSMetadata)\" for iOS and tap Profile.",
-                "Open Settings, tap Profile Downloaded and install it.",
-                "Unplug the cable and turn on airplane mode, as Apple asks.",
-                "In Settings › Privacy & Security › Analytics & Improvements, tap \"Snapshot \
-                 filesystem metadata\" and wait.",
-                "Plug the cable in again: the report shows up in \"Full report\".",
+                "In Safari, sign in at developer.apple.com/feedback-assistant/profiles-and-logs",
+                "Tap Profile in \"Disk Space Diagnostics (FSMetadata)\" for iOS",
+                "Settings › Profile Downloaded › Install",
+                "Unplug the cable and turn on airplane mode",
+                "Settings › Privacy & Security › Analytics & Improvements › Snapshot filesystem metadata",
+                "When it ends, plug the cable in and open it from \"Full report\"",
             ]
             .into_iter()
             .enumerate()
@@ -451,19 +425,11 @@ impl eframe::App for App {
         });
         if let Some(viewer) = &mut self.viewer {
             let outside = Outside {
-                reports: !now.reports.is_empty(),
                 udid: (now.cable == Cable::Ready).then(|| now.udid.clone()),
                 busy: now.job.is_some(),
             };
-            match viewer.show(ui, &outside, p) {
-                Some(Want::Delete(this)) => ask = Some(Ask::Delete(this)),
-                Some(Want::Report) => {
-                    ask = Some(match now.reports.first() {
-                        Some(newest) => Ask::Report(newest.clone()),
-                        None => Ask::Steps,
-                    });
-                }
-                None => {}
+            if let Some(this) = viewer.show(ui, &outside, p) {
+                ask = Some(Ask::Delete(this));
             }
         } else {
             egui::CentralPanel::default()
@@ -505,13 +471,11 @@ fn settings(ui: &mut Ui, now: &Now, p: &Palette) -> Option<Ask> {
     let muted = |words: &str| RichText::new(words).font(text(12.5)).color(p.muted);
     let inside = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6));
     inside.show(ui, |ui| {
-        ui.label(RichText::new("Settings").font(strong(15.0)));
-        ui.add_space(6.0);
-        ui.label(muted(match now.phones.len() {
-            0 => "No phone is plugged in.",
-            _ if !now.free => "Another phone can be chosen when this ends.",
-            _ => "Phone",
-        }));
+        ui.label(muted(if now.phones.is_empty() {
+            "No phone is plugged in"
+        } else {
+            "Phone"
+        }))
     });
     let mut ask = None;
     for phone in &now.phones {
@@ -527,46 +491,33 @@ fn settings(ui: &mut Ui, now: &Now, p: &Palette) -> Option<Ask> {
     ask
 }
 
+/// What to do now, and a line more when that is not enough.
 fn state(cable: &Cable) -> (&'static str, String) {
     let (title, words) = match cable {
         Cable::Searching | Cable::Connecting => ("Connecting…", ""),
-        Cable::NoService => (
-            "An iPhone needs Apple's USB service",
-            if cfg!(windows) {
-                "Install \"Apple Devices\" from the Microsoft Store. If you already have it, open it."
-            } else if cfg!(target_os = "linux") {
-                "Install usbmuxd with your package manager and plug the iPhone in again."
-            } else {
-                "Restart the computer and plug the iPhone in again."
-            },
+        Cable::NoService if cfg!(windows) => (
+            "An iPhone needs Apple Devices",
+            "If you already have it, open it.",
         ),
-        Cable::Unplugged => (
-            "Plug the phone in with the cable",
-            "Unlock it so that the computer can see it.",
+        Cable::NoService if cfg!(target_os = "linux") => (
+            "An iPhone needs usbmuxd",
+            "Install it and plug the iPhone in again.",
         ),
+        Cable::NoService => ("Restart the computer", "And plug the iPhone in again."),
+        Cable::Unplugged => ("Plug the phone in", "And unlock it."),
         Cable::Transfer => (
             "Choose \"File transfer\" on the phone",
-            "Unlock it, pull down the notifications, tap the one about USB and choose \"File transfer\". If it \
-             asks to allow access to its data, tap \"Allow\".",
+            "It is in its USB notification. If it asks, tap \"Allow\".",
         ),
-        Cable::Trust => (
-            "Tap \"Trust\" on the iPhone",
-            "It will ask for its passcode.",
-        ),
-        Cable::Locked => (
-            "Unlock the iPhone",
-            "It is plugged in, but its screen is locked.",
-        ),
-        Cable::Denied => (
-            "The iPhone did not give permission",
-            "Unplug it, plug it in again and tap \"Trust\".",
-        ),
+        Cable::Trust => ("Tap \"Trust\" on the iPhone", ""),
+        Cable::Locked => ("Unlock the iPhone", ""),
+        Cable::Denied => ("Plug the iPhone in again", "And tap \"Trust\"."),
         Cable::Ready => ("The phone is ready", ""),
         Cable::Failed(e) => return ("Could not connect to the phone", e.clone()),
     };
     let mut words = words.to_owned();
     if mtp::AVAILABLE && matches!(cable, Cable::NoService | Cable::Unplugged) {
-        words += "\nOn an Android phone, also choose \"File transfer\" in its USB notification.";
+        words += "\nOn Android, choose \"File transfer\" too.";
     }
     (title, words)
 }
@@ -577,19 +528,16 @@ fn told(job: &Job) -> (String, Option<f32>) {
     match *job {
         Job::Looking => (String::new(), None),
         Job::Deleting(ref name) => (format!("Deleting {name}"), None),
-        Job::Apps => ("Adding up the size of the apps".into(), None),
+        Job::Apps => (String::new(), None),
         Job::Files { files, bytes } => {
             let words = format!("{} files · {}", count_text(files as u32), size_text(bytes));
             (words, None)
         }
         Job::Copying { done, total } => (
-            format!("Copying {} of {}", size_text(done), size_text(total)),
+            format!("{} of {}", size_text(done), size_text(total)),
             part(done, total).map(|x| x * 0.5),
         ),
-        Job::Reading { done, total } => (
-            "Reading the report".into(),
-            part(done, total).map(|x| 0.5 + x * 0.5),
-        ),
+        Job::Reading { done, total } => (String::new(), part(done, total).map(|x| 0.5 + x * 0.5)),
     }
 }
 
@@ -647,7 +595,7 @@ fn drop_here(ctx: &Context, p: &Palette) {
     painter.text(
         all.center(),
         middle,
-        "Drop Apple's report here",
+        "Drop the report here",
         strong(22.0),
         p.ink,
     );

@@ -167,8 +167,8 @@ impl Album {
     pub fn get(&self, wanted: &Wanted) -> Picture {
         match self.known.borrow().get(wanted) {
             Some(Some(picture)) => Picture::Ready(picture.clone()),
-            Some(None) => Picture::Nothing("This phone has no picture of it."),
-            None if !self.plugged.get() => Picture::Nothing("Plug the phone in to see it."),
+            Some(None) => Picture::Nothing("No picture"),
+            None if !self.plugged.get() => Picture::Nothing("Plug the phone in"),
             None => {
                 let mut missing = self.missing.borrow_mut();
                 if !missing.contains(wanted) {

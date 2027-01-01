@@ -20,12 +20,11 @@ const WIDE: f32 = 250.0;
 const PICTURE: f32 = 240.0;
 /// The red button does not listen at once: it can appear under a double click.
 const CALM_SECONDS: f64 = 0.5;
+const ONLY: &str = "Only apps, photos and videos";
 
 /// What the program can count on now.
 #[derive(Default)]
 pub struct Outside {
-    /// If the iPhone has a report.
-    pub reports: bool,
     /// The phone that is plugged in and ready.
     pub udid: Option<String>,
     pub busy: bool,
@@ -42,38 +41,34 @@ pub fn deletable(phone: &Phone, id: Id, outside: &Outside) -> Result<(Id, Doomed
     if app.is_none() {
         match tree[id].kind {
             Kind::Photos | Kind::Video if !camera::AVAILABLE => {
-                return Err("This is deleted on the iPhone, in Photos.");
+                return Err("Only on the iPhone, in Photos");
             }
             Kind::Photos | Kind::Video if tree[tree[id].parent].name == LIVE => {
-                return Err(
-                    "It is the part of a Live Photo that moves. It goes away with the photo.",
-                );
+                return Err("It goes away with its photo");
             }
             Kind::Photos | Kind::Video if photo.is_some() => {}
-            Kind::Photos | Kind::Video => return Err("Choose one photo or one video."),
-            Kind::Cloud => return Err("This is deleted on the iPhone, in Files."),
-            Kind::Ios | Kind::System => return Err("iOS does not let anybody delete it."),
-            Kind::Apps => return Err("Choose one of the apps."),
-            Kind::Other | Kind::Rest => {
-                return Err("This program only deletes apps, photos and videos.");
-            }
+            Kind::Photos | Kind::Video => return Err("Choose one photo or video"),
+            Kind::Cloud => return Err("Only on the iPhone, in Files"),
+            Kind::Ios | Kind::System => return Err("iOS does not allow it"),
+            Kind::Apps => return Err("Choose one app"),
+            Kind::Other | Kind::Rest => return Err(ONLY),
         }
     }
     if phone.source == Source::Example {
-        return Err("This is made-up data.");
+        return Err("This is only an example");
     }
     let Some(installed) = &phone.installed else {
-        return Err("This report came from a file. Scan the iPhone to delete something from it.");
+        return Err("Scan the iPhone first");
     };
     let (id, doomed) = match (app, photo) {
         (Some(app), _) => (app, installed.app(&tree[app].name)?),
         (None, Some(photo)) => (id, installed.photo(short(&tree[id]), photo)),
-        (None, None) => return Err("This program only deletes apps, photos and videos."),
+        (None, None) => return Err(ONLY),
     };
     match &outside.udid {
-        None => Err("Plug the iPhone in to delete it."),
-        Some(udid) if *udid != doomed.udid => Err("This is not the iPhone that is plugged in."),
-        Some(_) if outside.busy => Err("Wait until the iPhone has been read."),
+        None => Err("Plug the iPhone in"),
+        Some(udid) if *udid != doomed.udid => Err("Another iPhone is plugged in"),
+        Some(_) if outside.busy => Err("The iPhone is being read"),
         Some(_) => Ok((id, doomed)),
     }
 }
@@ -83,24 +78,22 @@ fn on_android(phone: &Phone, id: Id, outside: &Outside) -> Result<(Id, Doomed), 
     let tree = &phone.tree;
     let Some(file) = pictures::file(tree, id) else {
         return Err(match tree[id].kind {
-            Kind::Rest => "Android does not let a computer see what is inside, nor delete it.",
-            _ if tree.app(id) == Some(id) => {
-                "An app is uninstalled on the phone. From here, only its files can be deleted, one by one."
-            }
+            Kind::Rest => "Android does not allow it",
+            _ if tree.app(id) == Some(id) => "Uninstall it on the phone",
             _ if tree[id].children.is_empty() && tree.places(id).len() > 1 => {
-                "There is more than one file with this name. The card says where they are."
+                "Several files have this name"
             }
-            _ => "Choose one file. A folder cannot be deleted from here.",
+            _ => "Choose one file",
         });
     };
     let Some(read) = &phone.installed else {
-        return Err("Scan the phone to delete something from it.");
+        return Err("Scan the phone first");
     };
     let doomed = read.file(short(&tree[id]), file);
     match &outside.udid {
-        None => Err("Plug the phone in to delete it."),
-        Some(udid) if *udid != doomed.udid => Err("This is not the phone that is plugged in."),
-        Some(_) if outside.busy => Err("Wait until the phone has been read."),
+        None => Err("Plug the phone in"),
+        Some(udid) if *udid != doomed.udid => Err("Another phone is plugged in"),
+        Some(_) if outside.busy => Err("The phone is being read"),
         Some(_) => Ok((id, doomed)),
     }
 }
@@ -161,7 +154,7 @@ impl Menu {
                 if offer.open && row(ui, "Open", Mark::Open, p.ink, p).clicked() {
                     choice = Some(Choice::Open);
                 }
-                if offer.copy && row(ui, "Copy the path", Mark::Copy, p.ink, p).clicked() {
+                if offer.copy && row(ui, "Copy path", Mark::Copy, p.ink, p).clicked() {
                     choice = Some(Choice::Copy);
                 }
                 if row(ui, offer.other.0, offer.other.1, p.ink, p).clicked() {
@@ -171,7 +164,7 @@ impl Menu {
                 match offer.delete {
                     Ok((id, name)) => {
                         let words = if id == self.id {
-                            format!("Delete {name}…")
+                            "Delete…".to_owned()
                         } else {
                             // It is something inside of the app, and this is much more than it.
                             format!("Delete all of {name}…")
@@ -249,9 +242,23 @@ fn cannot(ui: &mut Ui, why: &str, p: &Palette) {
     });
 }
 
+/// A button that is only a picture. Its name is in the note.
+pub fn mark_button(ui: &mut Ui, mark: Mark, name: &str, size: f32, p: &Palette) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    describe(&r, Role::Button, name);
+    if r.hovered() || r.has_focus() {
+        ui.painter().rect_filled(rect, 8, p.raised);
+    }
+    mark.draw(ui.painter(), rect.center(), p.ink);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(name)
+}
+
 /// The small picture beside a name.
 #[derive(Clone, Copy)]
 pub enum Mark {
+    Again,
+    Done,
     Open,
     Copy,
     Grid,
@@ -260,7 +267,7 @@ pub enum Mark {
 }
 
 impl Mark {
-    fn draw(self, painter: &Painter, c: Pos2, color: Color32) {
+    pub fn draw(self, painter: &Painter, c: Pos2, color: Color32) {
         let pen = Stroke::new(1.4, color);
         let rect = |x: f32, y: f32, wide: f32, tall: f32| {
             egui::Rect::from_min_size(c + vec2(x, y), vec2(wide, tall))
@@ -271,6 +278,19 @@ impl Mark {
             painter.line(points, pen);
         };
         match self {
+            Self::Again => {
+                // A circle that is open at the right, where it has the point of an arrow.
+                let arc = (0..=20).map(|i| {
+                    let d = egui::Vec2::angled(0.35 + i as f32 / 20.0 * 5.1);
+                    c + d * 6.2
+                });
+                painter.line(arc.collect(), Stroke::new(1.6, color));
+                let tip = c + egui::Vec2::angled(5.45) * 6.2;
+                let point = [vec2(-4.6, 0.6), vec2(1.0, 1.2), vec2(0.8, -4.6)];
+                let point = point.map(|d| tip + d).to_vec();
+                painter.line(point, Stroke::new(1.6, color));
+            }
+            Self::Done => path(&[(-5.0, 0.5), (-1.5, 4.0), (5.0, -4.0)]),
             Self::Open => {
                 path(&[(-6.0, -4.5), (-1.8, -4.5), (0.0, -2.5), (6.0, -2.5)]);
                 path(&[(6.0, -2.5), (6.0, 5.0), (-6.0, 5.0), (-6.0, -4.5)]);
@@ -357,27 +377,20 @@ impl Question {
             }
             let size = size_text(n.size);
             let words = match doomed.as_ref().map(|(_, d)| &d.what) {
-                Ok(What::App(_)) => format!(
-                    "It takes {size} on {}. The app is deleted with all its data, and it cannot be \
-                     recovered.",
-                    phone.name
-                ),
+                Ok(What::App(_)) => {
+                    format!("{size}, with all its data. It cannot be recovered.")
+                }
                 Ok(What::Photo(_)) => format!(
-                    "It takes {size} on {}. It is deleted at once from the Photos app, and it cannot be \
-                     recovered. With iCloud Photos, it goes away from your other devices too.",
-                    phone.name
+                    "{size}. It cannot be recovered. With iCloud Photos, it goes away from your other \
+                     devices too."
                 ),
                 Ok(What::File(file)) => {
                     let app = phone.tree.app(self.id).map(|app| &phone.tree[app].name);
                     let app = app.map_or(String::new(), |app| {
-                        format!(" It is a file of {app}, that could miss it.")
+                        format!(" {app} could need it.")
                     });
                     let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-                    format!(
-                        "It takes {size} on {}, in {folder}. It is deleted at once, without going to any \
-                         bin, and it cannot be recovered.{app}",
-                        phone.name
-                    )
+                    format!("{size}, in {folder}. It cannot be recovered.{app}")
                 }
                 Err(why) => (*why).to_owned(),
             };

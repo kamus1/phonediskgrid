@@ -7,7 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::{
     branch::{Branch, File, Real, up_to},
     colors::Colors,
-    tree::{Kind, Notice, Phone, Source, Tree},
+    tree::{Kind, Phone, Source, Tree},
 };
 
 pub const MEDIA: &str = "/private/var/mobile/Media";
@@ -74,7 +74,6 @@ pub struct Sorter {
     hints: HashMap<String, Vec<(String, u8)>>,
     originals: HashMap<u64, u32>,
     copies: Vec<Copy>,
-    copied: u64,
 }
 
 enum Place<'a> {
@@ -399,30 +398,13 @@ impl Sorter {
     pub fn finish(mut self, about: Details, used: u64, rest: &str, source: Source) -> Phone {
         for copy in std::mem::take(&mut self.copies) {
             match self.originals.get_mut(&copy.exact) {
-                Some(n) if *n > 0 => {
-                    *n -= 1;
-                    self.copied += copy.file.size;
-                }
+                Some(n) if *n > 0 => *n -= 1,
                 _ => self.put(&copy.path, copy.file),
             }
         }
         self.name_cloud();
         self.name_folders();
         self.split_live_photos();
-
-        let mut notices = vec![];
-        if let Some(stuck) = self.system.kids.get(STUCK)
-            && stuck.size > 500_000_000
-        {
-            let from = stuck.kids.iter().max_by_key(|k| k.1.size);
-            notices.push(Notice::Stuck {
-                size: stuck.size,
-                from: from.map(|k| k.0.clone()).unwrap_or_default(),
-            });
-        }
-        if self.copied > 100_000_000 {
-            notices.push(Notice::Copies { size: self.copied });
-        }
 
         let mut groups = vec![
             ("Photos and videos", Kind::Photos, self.photos),
@@ -463,7 +445,6 @@ impl Sorter {
             total: about.total,
             used: used.max(seen),
             source,
-            notices,
             tree: Tree::new(groups, &self.colors),
             installed: None,
         }
@@ -668,7 +649,6 @@ mod tests {
         let r = from_cable(about, &files, &[], Colors::new());
         // One copy per original is left out, and only with the exact size.
         assert_eq!(find(&r.tree, &["Photos and videos"]).unwrap().size, 18 * G);
-        assert_eq!(r.notices, [Notice::Copies { size: 8 * G }]);
         assert_eq!(find(&r.tree, &["iOS"]).unwrap().size, 8 * G);
         let rest = find(&r.tree, &["System Data and others"]).unwrap();
         assert_eq!(rest.size, (80 - 18 - 8) * G);

@@ -1,29 +1,27 @@
 //! What takes up the space: the disk at the top, the map, and the list beside it.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Painter, PointerButton,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, epaint::RectShape,
-    pos2, text::LayoutJob, vec2,
+    self, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Painter, PointerButton, Rect,
+    Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, epaint::RectShape, pos2,
+    text::LayoutJob, vec2,
 };
 
 use std::{ops::Range, rc::Rc};
 
 use crate::{
-    advice::how_to_delete,
+    advice::{Step, how_to_delete, what_it_is},
     list::List,
     map::{Layout, Look, Motion, Tile},
-    menu::{self, Choice, Mark, Menu, Offer, Outside, Question},
+    menu::{self, Choice, Mark, Menu, Offer, Outside, Question, mark_button},
     phone::Doomed,
     pictures::{Album, Picture, Wanted},
     theme::{Palette, strong, text},
-    tree::{
-        Id, Kind, Notice, Phone, ROOT, Source, Tree, date_text, percent_text, short, size_text,
-    },
+    tree::{Id, Kind, Phone, ROOT, Tree, date_text, percent_text, short, size_text},
     widgets::{self, describe, elided},
 };
 
 const MOVE_SECONDS: f64 = 0.32;
-const ROW: f32 = 46.0;
+const ROW: f32 = 42.0;
 /// How tall is the picture in the card.
 const PICTURE: f32 = 170.0;
 const COPIED_SECONDS: f64 = 1.6;
@@ -41,12 +39,6 @@ enum Mode {
 enum View {
     Contents,
     Biggest,
-}
-
-/// What the window has to do.
-pub enum Want {
-    Report,
-    Delete(Doomed),
 }
 
 pub struct Viewer {
@@ -166,8 +158,8 @@ impl Viewer {
             open: !tree[id].children.is_empty() && !itself,
             copy: !tree.places(id).is_empty(),
             other: match self.mode {
-                Mode::Grid => ("See it in the list", Mark::List),
-                Mode::List => ("See it in the grid", Mark::Grid),
+                Mode::Grid => ("Show in list", Mark::List),
+                Mode::List => ("Show in grid", Mark::Grid),
             },
             delete: match &doomed {
                 Ok((id, doomed)) => Ok((*id, &doomed.name)),
@@ -247,7 +239,7 @@ impl Viewer {
         }
     }
 
-    /// One bar for the whole disk, and what each colour is.
+    /// One bar for the whole disk.
     fn disk(&mut self, ui: &mut Ui, p: &Palette) {
         let tree = &self.phone.tree;
         let used = self.phone.used;
@@ -256,7 +248,7 @@ impl Viewer {
         ui.horizontal(|ui| {
             ui.label(RichText::new(size_text(used)).font(strong(14.0)));
             ui.label(
-                RichText::new(format!("used of {}", size_text(total)))
+                RichText::new(format!("of {}", size_text(total)))
                     .font(text(14.0))
                     .color(p.muted),
             );
@@ -302,35 +294,6 @@ impl Viewer {
             }
         }
 
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(-8.0);
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for &id in &parts {
-                let name = ui
-                    .painter()
-                    .layout_no_wrap(tree[id].name.clone(), text(13.0), p.muted);
-                let size =
-                    ui.painter()
-                        .layout_no_wrap(size_text(tree[id].size), strong(13.0), p.ink);
-                let wide = 8.0 + 11.0 + 7.0 + name.size().x + 6.0 + size.size().x + 8.0;
-                let (rect, r) = ui.allocate_exact_size(vec2(wide, 26.0), Sense::click());
-                describe(&r, Role::Button, &tree[id].name);
-                if r.hovered() || r.has_focus() {
-                    ui.painter().rect_filled(rect, 7, p.panel);
-                }
-                let y = rect.center().y;
-                let dot = Rect::from_center_size(pos2(rect.left() + 13.5, y), vec2(11.0, 11.0));
-                ui.painter().rect_filled(dot, 3, p.item(tree, id));
-                let at = pos2(rect.left() + 26.0, y - name.size().y / 2.0);
-                let next = at + vec2(name.size().x + 6.0, 0.0);
-                ui.painter().galley(at, name, p.muted);
-                ui.painter().galley(next, size, p.ink);
-                if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    enter = Some(id);
-                }
-            }
-        });
         if let Some(id) = enter {
             self.enter(id);
         }
@@ -383,17 +346,9 @@ impl Viewer {
                     self.enter(id);
                 }
             }
-            let n = &self.phone.tree[here];
-            let about = format!("{} · {}", size_text(n.size), self.phone.files_text(n.files));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let on = usize::from(self.mode == Mode::List);
                 change = widgets::tabs(ui, vec2(112.0, 30.0), ["Grid", "List"], on, p);
-                let about = ui.painter().layout_no_wrap(about, text(14.0), p.muted);
-                if about.size().x + 20.0 < ui.available_width() {
-                    ui.add_space(10.0);
-                    let (rect, _) = ui.allocate_exact_size(about.size(), Sense::hover());
-                    ui.painter().galley(rect.min, about, p.muted);
-                }
             });
         });
         if let Some(tab) = change {
@@ -401,7 +356,7 @@ impl Viewer {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui, reports: bool, p: &Palette) -> bool {
+    fn list(&mut self, ui: &mut Ui, p: &Palette) {
         let size = vec2(ui.available_width() - 8.0, 34.0);
         let names = ["Contents", "Biggest files"];
         let on = usize::from(self.view == View::Biggest);
@@ -422,7 +377,7 @@ impl Viewer {
             .rows
             .first()
             .map_or(1, |&id| self.phone.tree[id].size.max(1));
-        let (mut clicked, mut over, mut menu, mut asked) = (None, None, None, false);
+        let (mut clicked, mut over, mut menu) = (None, None, None);
         let mut area = ScrollArea::vertical().id_salt("list").auto_shrink(false);
         if fresh {
             area = area.vertical_scroll_offset(0.0);
@@ -445,23 +400,11 @@ impl Viewer {
                 menu = Some(id);
             }
         };
-        let seen = |state: &egui::scroll_area::State, inside: Rect| {
-            let top = state.clamped_offset().y;
-            top..top + inside.height()
-        };
-        self.seen = if self.here == ROOT && self.view == View::Contents {
-            // Few rows, and below them things worth telling.
-            let shown = area.show(ui, |ui| {
-                self.rows.iter().for_each(|&id| row(ui, id));
-                asked = self.notes(ui, reports, p);
-            });
-            seen(&shown.state, shown.inner_rect)
-        } else {
-            let shown = area.show_rows(ui, ROW, self.rows.len(), |ui, range| {
-                self.rows[range].iter().for_each(|&id| row(ui, id));
-            });
-            seen(&shown.state, shown.inner_rect)
-        };
+        let shown = area.show_rows(ui, ROW, self.rows.len(), |ui, range| {
+            self.rows[range].iter().for_each(|&id| row(ui, id));
+        });
+        let top = shown.state.clamped_offset().y;
+        self.seen = top..top + shown.inner_rect.height();
         self.over_list = over;
         if self.reveal > 0 {
             self.reveal -= 1;
@@ -473,7 +416,6 @@ impl Viewer {
         if let Some(id) = menu {
             self.options(ui, id);
         }
-        asked
     }
 
     fn row(&self, ui: &mut Ui, id: Id, most: u64, p: &Palette) -> Response {
@@ -521,17 +463,9 @@ impl Viewer {
             .galley(pos2(inside.right() - size.size().x, top), size, p.ink);
 
         let y = rect.bottom() - 11.0;
-        let note = percent_text(n.size, tree[self.here].size);
-        ui.painter().text(
-            pos2(inside.right(), y),
-            Align2::RIGHT_CENTER,
-            note,
-            text(11.5),
-            p.muted,
-        );
         let track = Rect::from_min_max(
             pos2(inside.left() + 19.0, y - 2.0),
-            pos2(inside.right() - 46.0, y + 2.0),
+            pos2(inside.right(), y + 2.0),
         );
         ui.painter()
             .rect_filled(track, 2, if r.hovered() || on { p.line } else { p.panel });
@@ -544,72 +478,6 @@ impl Viewer {
         } else {
             r.on_hover_ui_at_pointer(|ui| about(ui, &self.phone, &self.album, id, p))
         }
-    }
-
-    /// Things worth telling, below the list. True if the full report was asked for.
-    fn notes(&self, ui: &mut Ui, reports: bool, p: &Palette) -> bool {
-        let mut asked = false;
-        ui.add_space(14.0);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        let mut card = |ui: &mut Ui, title: &str, words: &str, button: Option<&str>| {
-            let frame = Frame::new().fill(p.panel).corner_radius(10);
-            frame
-                .inner_margin(Margin::symmetric(14, 12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width() - 8.0);
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    ui.label(RichText::new(title).font(strong(13.0)));
-                    ui.label(RichText::new(words).font(text(12.5)).color(p.muted));
-                    if let Some(name) = button {
-                        ui.add_space(3.0);
-                        asked |= widgets::button(ui, name, true, p).clicked();
-                    }
-                });
-        };
-        if self.phone.source == Source::Cable {
-            let button = if reports {
-                "Open the full report"
-            } else {
-                "Get the full report"
-            };
-            card(
-                ui,
-                "What is in the grey block?",
-                "Over the cable, iOS does not show what is inside System Data or iCloud Drive, nor a \
-                 part of some apps, like the chats of WhatsApp. Apple's full report shows all of it.",
-                Some(button),
-            );
-        }
-        if self.phone.source == Source::Android {
-            card(
-                ui,
-                "What is in the grey block?",
-                "Android does not let a computer see the apps, what they keep for themselves, or the \
-                 system. The grey block is the used space that is left without the files that it does \
-                 show, so this program cannot tell what is inside.",
-                None,
-            );
-        }
-        for notice in &self.phone.notices {
-            match notice {
-                Notice::Copies { size } => card(
-                    ui,
-                    &format!("{} in copies for iCloud", size_text(*size)),
-                    "They are not added, because they share their space with your photos.",
-                    None,
-                ),
-                Notice::Stuck { size, from } => card(
-                    ui,
-                    &format!("{} of deleted cache", size_text(*size)),
-                    &format!(
-                        "iOS has not removed it yet. Most of it is from {from}. \
-                         It is a known bug that Apple fixed in iOS 26.1."
-                    ),
-                    None,
-                ),
-            }
-        }
-        asked
     }
 
     fn map(&mut self, ui: &mut Ui, left: f32, p: &Palette) {
@@ -729,7 +597,6 @@ impl Viewer {
     fn card(&mut self, ui: &mut Ui, p: &Palette) {
         let id = self.chosen.unwrap_or(self.here);
         let n = &self.phone.tree[id];
-        let title = |words: &str| RichText::new(words).font(text(12.0)).color(p.muted);
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal(|ui| {
             let size = ui
@@ -768,61 +635,79 @@ impl Viewer {
         }
         if n.modified > 0 && n.files == 1 {
             let date = date_text(n.modified, "%-d %b %Y, %H:%M");
-            ui.label(title(&format!("Modified {date}")));
+            ui.label(RichText::new(date).font(text(12.0)).color(p.muted));
         }
 
         let places = self.phone.tree.places(id);
         if !places.is_empty() {
-            ui.add_space(4.0);
-            let now = ui.input(|i| i.time);
-            let fresh = self.copied.is_some_and(|at| now - at < COPIED_SECONDS);
-            ui.horizontal(|ui| {
-                ui.label(title(if self.phone.source == Source::Android {
-                    "Where it is on the phone"
-                } else {
-                    "Where it is on the iPhone"
-                }));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let name = if fresh { "Copied" } else { "Copy" };
-                    if widgets::small_button(ui, name, p).clicked() {
-                        ui.ctx().copy_text(places.join("\n"));
-                        self.copied = Some(now);
-                    }
-                });
-            });
-            if fresh {
-                let wait = std::time::Duration::from_secs_f64(COPIED_SECONDS);
-                ui.ctx().request_repaint_after(wait);
-            }
-            let rows = if places.len() == 1 { 4 } else { 3 };
-            for place in places.iter().take(PLACES) {
-                let mut job =
-                    LayoutJob::simple(place.clone(), text(12.5), p.ink, ui.available_width());
-                job.wrap.break_anywhere = true;
-                job.wrap.max_rows = rows;
-                ui.label(job);
-            }
-            if let Some(more) = places.len().checked_sub(PLACES).filter(|&n| n > 0) {
-                ui.label(title(&format!("and {more} more")));
-            }
+            self.places(ui, &places, p);
         }
-
-        ui.add_space(4.0);
-        ui.label(title("How to delete it"));
         for step in how_to_delete(&self.phone, id) {
-            if !step.route.is_empty() {
-                ui.label(RichText::new(step.route).font(strong(12.5)));
-            }
-            ui.label(RichText::new(step.words).font(text(12.5)).color(p.muted));
             ui.add_space(2.0);
+            way(ui, &step, p);
         }
+    }
+
+    /// The folders it is in, and a button that copies them.
+    fn places(&mut self, ui: &mut Ui, places: &[String], p: &Palette) {
+        let now = ui.input(|i| i.time);
+        let fresh = self.copied.is_some_and(|at| now - at < COPIED_SECONDS);
+        if fresh {
+            let wait = std::time::Duration::from_secs_f64(COPIED_SECONDS);
+            ui.ctx().request_repaint_after(wait);
+        }
+        let all = places.join("\n");
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 24.0);
+                let rows = if places.len() == 1 { 3 } else { 1 };
+                for place in places.iter().take(PLACES) {
+                    let mut job =
+                        LayoutJob::simple(place.clone(), text(12.0), p.muted, ui.available_width());
+                    job.wrap.break_anywhere = true;
+                    job.wrap.max_rows = rows;
+                    ui.label(job).on_hover_text(&all);
+                }
+                if let Some(more) = places.len().checked_sub(PLACES).filter(|&n| n > 0) {
+                    let more = RichText::new(format!("+{more}"));
+                    ui.label(more.font(text(12.0)).color(p.muted));
+                }
+            });
+            let (mark, name) = if fresh {
+                (Mark::Done, "Copied")
+            } else {
+                (Mark::Copy, "Copy path")
+            };
+            if mark_button(ui, mark, name, 20.0, p).clicked() {
+                ui.ctx().copy_text(all.clone());
+                self.copied = Some(now);
+            }
+        });
     }
 }
 
+/// One place of the phone where it can be deleted, or why there is none.
+fn way(ui: &mut Ui, step: &Step, p: &Palette) {
+    if step.route.is_empty() {
+        ui.label(RichText::new(step.words).font(text(12.5)).color(p.muted));
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, r) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::hover());
+        describe(&r, Role::Label, "Delete it on the phone");
+        Mark::Bin.draw(ui.painter(), rect.center(), p.muted);
+        let r = ui.add(egui::Label::new(RichText::new(&step.route).font(text(12.5))).wrap());
+        if !step.words.is_empty() {
+            r.on_hover_text(step.words);
+        }
+    });
+}
+
 impl Viewer {
-    /// Draws everything. Returns what the window has to do.
-    pub fn show(&mut self, ui: &mut Ui, outside: &Outside, p: &Palette) -> Option<Want> {
-        let reports = outside.reports;
+    /// Draws everything. Returns what has to be deleted.
+    pub fn show(&mut self, ui: &mut Ui, outside: &Outside, p: &Palette) -> Option<Doomed> {
         let back = !egui::Popup::is_any_open(ui.ctx())
             && !self.big
             && self.question.is_none()
@@ -839,48 +724,18 @@ impl Viewer {
         }
         let frame = widgets::margin(p, 22, 22, 0, 6);
         widgets::top("disk", frame, ui, |ui| self.disk(ui, p));
-        let list = egui::Panel::right("list")
-            .frame(widgets::margin(p, 14, 14, 4, 18))
-            .show_separator_line(false)
-            .default_size(340.0)
-            .size_range(260.0..=520.0)
-            .show(ui, |ui| match self.mode {
-                Mode::Grid => {
-                    if self.here != ROOT || self.chosen.is_some() {
-                        // The list has to have room too. A picture is worth more of it.
-                        let camera = self.chosen.and_then(|id| Wanted::new(&self.phone.tree, id));
-                        let part = if camera.is_some() { 0.64 } else { 0.55 };
-                        let most = ui.available_height() * part;
-                        let around = Frame::new().inner_margin(Margin {
-                            right: 8,
-                            top: 8,
-                            ..Default::default()
-                        });
-                        widgets::bottom("card", around, ui, |ui| self.framed(ui, most, p));
-                    }
-                    self.list(ui, reports, p)
-                }
-                Mode::List if self.chosen.is_some() => {
-                    let most = ui.available_height() - 24.0;
-                    let around = Frame::new().inner_margin(Margin {
-                        right: 8,
-                        ..Default::default()
-                    });
-                    around.show(ui, |ui| self.framed(ui, most, p));
-                    false
-                }
-                Mode::List => {
-                    let area = ScrollArea::vertical().id_salt("notes").auto_shrink(false);
-                    area.show(ui, |ui| {
-                        let words = "Click a row to see where it is and how to delete it. The right button has more options.";
-                        ui.label(RichText::new(words).font(text(13.0)).color(p.muted));
-                        self.notes(ui, reports, p)
-                    })
-                    .inner
-                }
-            });
+        // In the list everything is already there: beside it there is only the card.
+        let beside = self.mode == Mode::Grid || self.chosen.is_some();
+        if beside {
+            egui::Panel::right("list")
+                .frame(widgets::margin(p, 14, 14, 4, 18))
+                .show_separator_line(false)
+                .default_size(340.0)
+                .size_range(260.0..=520.0)
+                .show(ui, |ui| self.side(ui, p));
+        }
         egui::CentralPanel::default()
-            .frame(widgets::margin(p, 22, 6, 4, 20))
+            .frame(widgets::margin(p, 22, if beside { 6 } else { 22 }, 4, 20))
             .show(ui, |ui| {
                 let left = ui.max_rect().left();
                 self.crumbs(ui, p);
@@ -908,16 +763,40 @@ impl Viewer {
             });
         self.bigger(ui, p);
         self.menu(ui, outside, p);
-        let mut want = list.inner.then_some(Want::Report);
+        let mut doomed = None;
         if let Some(question) = &mut self.question {
             let (sure, open) = question.show(ui, &self.phone, &self.album, outside, p);
-            want = sure.map(Want::Delete).or(want);
+            doomed = sure;
             if !open {
                 self.question = None;
                 ui.ctx().request_repaint();
             }
         }
-        want
+        doomed
+    }
+
+    /// What is inside, and the card.
+    fn side(&mut self, ui: &mut Ui, p: &Palette) {
+        let around = |top: i8| {
+            Frame::new().inner_margin(Margin {
+                right: 8,
+                top,
+                ..Default::default()
+            })
+        };
+        if self.mode == Mode::List {
+            let most = ui.available_height() - 24.0;
+            around(0).show(ui, |ui| self.framed(ui, most, p));
+            return;
+        }
+        if self.here != ROOT || self.chosen.is_some() {
+            // The list has to have room too. A picture is worth more of it.
+            let camera = self.chosen.and_then(|id| Wanted::new(&self.phone.tree, id));
+            let part = if camera.is_some() { 0.64 } else { 0.55 };
+            let most = ui.available_height() * part;
+            widgets::bottom("card", around(8), ui, |ui| self.framed(ui, most, p));
+        }
+        self.list(ui, p);
     }
 
     /// The picture of the chosen one, over the whole window.
@@ -1064,7 +943,7 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         ui.label(RichText::new(size_text(n.size)).font(strong(13.0)));
-        let part = format!("· {} of the used space", percent_text(n.size, phone.used));
+        let part = format!("· {}", percent_text(n.size, phone.used));
         ui.label(RichText::new(part).font(text(13.0)));
     });
     let muted = |t: String| RichText::new(t).font(text(12.0)).color(p.muted);
@@ -1075,5 +954,8 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     }
     if n.files > 1 {
         ui.label(muted(phone.files_text(n.files)));
+    }
+    if let Some(words) = what_it_is(phone, id) {
+        ui.label(muted(words.into()));
     }
 }

@@ -59,8 +59,8 @@ space and minus the files that were read. Those are the apps, their private data
 
 #### Scenario: Honest block
 - **WHEN** an Android phone has been scanned
-- **THEN** the blocks add up to the used space that the phone reports, and the window says what is in that block and that
-  the program cannot see inside
+- **THEN** the blocks add up to the used space that the phone reports, and the note of that block says that Android does
+  not show what is inside
 
 ### Requirement: Deleting a file of an Android phone
 The program SHALL delete one file of an Android phone, of any kind, from the same menu and after the same question as
