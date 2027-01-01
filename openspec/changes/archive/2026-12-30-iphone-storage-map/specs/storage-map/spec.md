@@ -1,5 +1,5 @@
 ## Purpose
-Shows what takes up the storage of an iPhone as nested coloured squares, like TreeSize does for a disk.
+Shows what takes up the storage of an iPhone as nested coloured squares.
 It covers where the data comes from, over the cable or from Apple's report, and how it is added up.
 
 ## ADDED Requirements

@@ -16,6 +16,13 @@ gives the file for the computer of whoever visits it.
 - **WHEN** the page is opened on a Mac
 - **THEN** it says that the program is for Windows and Linux
 
+### Requirement: The page in English or in Spanish
+The page SHALL be in Spanish when the browser is, and in English if not, and SHALL let the other one be chosen.
+
+#### Scenario: Choose
+- **WHEN** the other language is chosen
+- **THEN** the texts, the pictures of the program and the phone that can be pressed change to it
+
 ### Requirement: What the page promises
 The page SHALL only say what has been tried, and SHALL say what cannot be seen on each phone, what else has to be
 installed, and the warning that the system shows the first time.
@@ -26,7 +33,8 @@ installed, and the warning that the system shows the first time.
   that warning, and what to tap on an iPhone and on an Android
 
 ### Requirement: The page does not follow anyone
-The page SHALL NOT ask anything to other sites, nor keep anything about who visits it.
+The page SHALL NOT ask anything to other sites, nor keep anything about who visits it. The
+language that is chosen is only kept in the browser.
 
 #### Scenario: Visit
 - **WHEN** the page is opened

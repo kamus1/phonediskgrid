@@ -5,5 +5,7 @@
   - 6,677 folders and files compared with the page, name and size, with no difference
   - Dropping a file does not work on Linux with Wayland, because the library of the window does not have it: there is a button to choose the file
 - [x] The Python program and the page are gone, and the README explains the executable
-- [x] GitHub Actions builds one executable each for Windows, Mac and Linux
-- [ ] By hand: the executable opens and scans an iPhone on Windows and on Mac
+- [x] GitHub Actions builds one executable each for Windows and Linux
+  - It built one for Mac too, but nobody has tried it there: it waits in the roadmap
+- [x] By hand: the executable opens and scans an iPhone on Windows
+  - On a Windows 11 in a virtual machine

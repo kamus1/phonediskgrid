@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: One file to open
-The program SHALL be one executable each for Windows, Mac and Linux that opens its own window with a double click,
+The program SHALL be one executable each for Windows and Linux that opens its own window with a double click,
 without a browser, a terminal or anything else of ours to install.
 
 #### Scenario: Open

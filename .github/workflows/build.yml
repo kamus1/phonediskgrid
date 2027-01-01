@@ -47,11 +47,8 @@ jobs:
           # A program for Linux only opens on systems as new as the one where it was made, or newer.
           - { system: linux, runner: ubuntu-latest, container: "ubuntu:22.04", file: PhoneDiskGrid-linux.tar.gz }
           - { system: windows, runner: windows-latest, file: PhoneDiskGrid-windows.exe }
-          - { system: mac, runner: macos-latest, file: PhoneDiskGrid-mac.zip }
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
-    # Nobody has tried it on a Mac yet, and it should not stop the others.
-    continue-on-error: ${{ matrix.system == 'mac' }}
     defaults:
       run:
         shell: bash
@@ -71,10 +68,6 @@ jobs:
           pattern: film-*
           merge-multiple: true
           path: film/lib
-      - if: matrix.system == 'mac'
-        run: |
-          brew install nasm
-          for t in aarch64-apple-darwin x86_64-apple-darwin; do sh film/ffmpeg.sh $t; done
       - run: cargo test --locked
 
       - name: Linux
@@ -92,24 +85,6 @@ jobs:
           cargo build --release --locked
           cp target/release/phonediskgrid.exe "${{ matrix.file }}"
 
-      - name: Mac
-        if: matrix.system == 'mac'
-        run: |
-          targets="aarch64-apple-darwin x86_64-apple-darwin"
-          rustup target add $targets
-          for t in $targets; do cargo build --release --locked --target $t; done
-          app="PhoneDiskGrid.app/Contents"
-          mkdir -p "$app/MacOS" "$app/Resources" icon.iconset
-          lipo -create -output "$app/MacOS/phonediskgrid" target/*-apple-darwin/release/phonediskgrid
-          for s in 16 32 128 256; do
-            sips -z $s $s assets/icon.png --out icon.iconset/icon_${s}x$s.png
-            sips -z $((s * 2)) $((s * 2)) assets/icon.png --out icon.iconset/icon_${s}x$s@2x.png
-          done
-          iconutil -c icns icon.iconset -o "$app/Resources/icon.icns"
-          cp assets/Info.plist "$app/Info.plist"
-          codesign --force --sign - "PhoneDiskGrid.app"
-          ditto -c -k --keepParent "PhoneDiskGrid.app" "${{ matrix.file }}"
-
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.system }}
@@ -125,7 +100,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{linux,windows,mac}"
+          pattern: "{linux,windows}"
           merge-multiple: true
       - run: gh release create "$GITHUB_REF_NAME" PhoneDiskGrid-* --title "$GITHUB_REF_NAME" --notes "See the README for how to open it on each system."
         env:
