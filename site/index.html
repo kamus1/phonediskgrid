@@ -70,9 +70,13 @@ header a{font-size:17px;min-height:44px;display:flex;align-items:center}
 .dark{background:var(--ink);color:#fff;margin-top:var(--gap);padding-block:var(--gap);text-align:center}
 .dark h2{font-size:clamp(44px,7.4vw,112px);max-width:9em;margin-inline:auto}
 .dark p{font-size:clamp(20px,1.7vw,24px);max-width:26em;margin:34px auto 0;color:#c3c7cd}
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(28px,5vw,80px);margin-top:clamp(40px,5vw,76px)}
-.steps p{margin-top:10px;color:var(--soft)}
-.steps b{color:var(--ink);font-weight:600}
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(48px,8vw,130px);margin-top:clamp(40px,5vw,76px)}
+.steps h3{font-size:clamp(26px,2.4vw,34px)}
+.steps ol{list-style:none;counter-reset:step;margin:10px 0 0;padding:0;font-size:clamp(18px,1.4vw,20px);color:var(--soft)}
+.steps li{counter-increment:step;position:relative;padding:18px 0 18px 46px;border-top:1px solid var(--line)}
+.steps li:first-child{border:0}
+.steps li::before{content:counter(step);position:absolute;left:0;color:var(--ink);font-weight:600}
+.steps b,.steps a{color:var(--ink);font-weight:600}
 table{width:100%;border-collapse:collapse;margin-top:clamp(70px,9vw,130px)}
 th,td{text-align:left;vertical-align:top;padding:20px 24px 20px 0;border-top:1px solid var(--line);width:37%;font-weight:400}
 th:first-child{width:26%;font-weight:600}
@@ -127,8 +131,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
   </section>
 
   <section class="show pair wrap">
-    <div><h2>Which video is IMG_1843?</h2><p>Click it and look.</p></div>
-    <img src="video.webp" width="1560" height="1190" loading="lazy" alt="The biggest video is chosen in the grid, and next to it there is its picture">
+    <div><h2>Which video is IMG_1843?</h2><p>Open it and play it.</p></div>
+    <img src="gallery.webp" width="1560" height="1190" loading="lazy" alt="The gallery plays the biggest video, with the other photos and videos in a row below it">
   </section>
 
   <section class="show pair turn wrap">
@@ -149,14 +153,24 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
   <section class="show wrap" id="start">
     <h2>Download, open, plug in</h2>
     <div class="steps">
-      <div><h3>Windows</h3><p>If it warns that it does not know the program, choose <b>More info</b> and <b>Run anyway</b>. For an iPhone, install <b>Apple Devices</b> from the Microsoft Store.</p></div>
-      <div><h3>Linux</h3><p>Unpack it and open it. Ubuntu 22.04, Debian 12 or newer. For an iPhone, install <b>usbmuxd</b>.</p></div>
-      <div><h3>The phone</h3><p>Unlock it. On an iPhone, tap <b>Trust</b>. On an Android, tap the notification about USB and choose <b>File transfer</b>.</p></div>
+      <div><h3>Windows</h3><ol>
+        <li>Only for an iPhone: install <a href="https://apps.microsoft.com/detail/9np83lwlpz9k">Apple Devices</a>.</li>
+        <li>Download PhoneDiskGrid and open it.</li>
+        <li>If Windows warns you: <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Plug the phone in and unlock it.</li>
+        <li>iPhone: tap <b>Trust</b>. Android: tap the USB notification, then <b>File transfer</b>.</li>
+      </ol></div>
+      <div><h3>Linux</h3><ol>
+        <li>Only for an iPhone: install <b>usbmuxd</b>.</li>
+        <li>Download PhoneDiskGrid, unpack it and open it.</li>
+        <li>Plug the phone in and unlock it.</li>
+        <li>iPhone: tap <b>Trust</b>. Android: tap the USB notification, then <b>File transfer</b>.</li>
+      </ol></div>
     </div>
     <table>
       <thead><tr><th>What it can see</th><th>iPhone</th><th>Android</th></tr></thead>
       <tbody>
-        <tr><th>Photos and videos</th><td data-of="iPhone">One by one</td><td data-of="Android">One by one, videos without a picture</td></tr>
+        <tr><th>Photos and videos</th><td data-of="iPhone">One by one</td><td data-of="Android">One by one</td></tr>
         <tr><th>Apps</th><td data-of="iPhone">The size of each one and of its data</td><td data-of="Android">Only the files outside of their private folder</td></tr>
         <tr><th>System</th><td data-of="iPhone">Grey, or every file with Apple’s report</td><td data-of="Android">Grey, together with the apps</td></tr>
         <tr><th>What it can delete</th><td data-of="iPhone">Apps, photos and videos</td><td data-of="Android">Any file that it sees</td></tr>

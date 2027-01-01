@@ -1,5 +1,5 @@
 - [x] The phone: no legend that repeats the list, no labels, percentages nor paragraphs below the list
 - [x] The card: the path, and where to delete it, without explanations
 - [x] The start, the settings, the steps of the report, the menu and the question say it in one short line
-- [ ] The pictures of the page are made again
-- [ ] By hand: nothing is missing, and its look is approved
+- [x] The pictures of the page are made again
+- [x] By hand: nothing is missing, and its look is approved

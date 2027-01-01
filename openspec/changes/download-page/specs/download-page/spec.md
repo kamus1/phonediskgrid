@@ -22,7 +22,8 @@ installed, and the warning that the system shows the first time.
 
 #### Scenario: Before downloading
 - **WHEN** someone reads how to start
-- **THEN** it is there what to do with that warning, and what to tap on an iPhone and on an Android
+- **THEN** each system has one numbered list in the order in which it is done: what to install first, what to do with
+  that warning, and what to tap on an iPhone and on an Android
 
 ### Requirement: The page does not follow anyone
 The page SHALL NOT ask anything to other sites, nor keep anything about who visits it.

@@ -1761,7 +1761,43 @@ mod tests {
         let (link, phone) = real_phone();
         let videos = phone.tree.biggest(ROOT, 2000).into_iter();
         let videos = videos.filter_map(|id| Wanted::new(&phone.tree, id));
-        'videos: for w in videos.filter(|w| is_video(&w.path)).take(6) {
+        let from = std::env::var("SKIP").map_or(0, |s| s.parse().unwrap());
+        let videos = videos.filter(|w| is_video(&w.path)).skip(from).take(6);
+        'videos: for w in videos {
+            // How quick it is read, and how quick it is understood.
+            let reader = || Reader::new(link.desk.parts.clone(), w.clone(), Arc::default());
+            let (mut alone, mut into) = (reader(), vec![0; 1 << 16]);
+            let (start, mut read) = (Instant::now(), 0);
+            while start.elapsed().as_secs_f32() < 1.5 {
+                match crate::film::Source::read(&mut alone, read, &mut into) {
+                    Some(n) if n > 0 => read += n as u64,
+                    _ => break,
+                }
+            }
+            let speed = read as f32 / 1e6 / start.elapsed().as_secs_f32();
+            drop(alone);
+            let (mut rate, mut wide) = (0.0, [0, 0]);
+            if let Some(mut film) = crate::film::Film::open(Box::new(reader()), &w.path, 1600, true)
+            {
+                let (start, mut many, mut last) = (Instant::now(), 0, 0.0);
+                while start.elapsed().as_secs_f32() < 2.5
+                    && let Some(piece) = film.next(f64::MIN)
+                {
+                    match piece {
+                        crate::film::Piece::Picture(still) => {
+                            (many, last) = (many + 1, still.at);
+                            wide = still.image.resolution();
+                        }
+                        crate::film::Piece::End => break,
+                        crate::film::Piece::Sound { .. } => {}
+                    }
+                }
+                rate = many as f32 / start.elapsed().as_secs_f32();
+                println!("{:.0} pictures a second has the video", many as f64 / last);
+            }
+            println!(
+                "read at {speed:.0} MB/s, understood at {rate:.0} pictures a second, {wide:?}"
+            );
             let (parts, file) = (link.desk.parts.clone(), w.clone());
             let source =
                 |over| -> Box<dyn crate::film::Source> { Box::new(Reader::new(parts, file, over)) };

@@ -6,7 +6,7 @@ shots=$(mktemp -d)
 SHOTS=$shots cargo test the_pictures_of_the_page
 cut() { magick "$shots/page-$1.png" -crop "$2" +repage -quality 86 "site/$1.webp"; }
 cut grid 2360x1480+0+0
-cut video 1560x1190+784+266
+cut gallery 1560x1190+0+0
 cut question 1040x960+650+266
-cut list 1660x880+0+266
+cut list 1660x880+0+200
 ls -l site/*.webp

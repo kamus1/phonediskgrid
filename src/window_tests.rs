@@ -1305,31 +1305,91 @@ fn full() -> Phone {
     phone
 }
 
-/// A lake at sunset, that nobody took.
-fn landscape() -> ColorImage {
-    let (wide, high) = (480, 360);
+fn desk_file(phone: &Phone, name: &str) -> crate::pictures::Wanted {
+    let mut pending = vec![crate::tree::ROOT];
+    while let Some(id) = pending.pop() {
+        pending.extend(&phone.tree[id].children);
+        if let Some(w) = crate::pictures::Wanted::new(&phone.tree, id)
+            && w.path.ends_with(name)
+        {
+            return w;
+        }
+    }
+    panic!("there is no {name}");
+}
+
+/// A lake at different hours, that nobody took. The first one is at sunset.
+fn landscape([wide, high]: [usize; 2], hour: usize) -> ColorImage {
+    // The top and the bottom of the sky, the far hills, the near ones, the sun, and where it is.
+    type Rgb = [u8; 3];
+    let hours: [(Rgb, Rgb, Rgb, Rgb, Rgb, f32); 5] = [
+        (
+            [64, 92, 158],
+            [255, 178, 122],
+            [98, 96, 140],
+            [48, 62, 96],
+            [255, 236, 196],
+            0.64,
+        ),
+        (
+            [74, 144, 214],
+            [196, 226, 244],
+            [112, 150, 160],
+            [58, 104, 96],
+            [255, 250, 224],
+            0.3,
+        ),
+        (
+            [18, 24, 56],
+            [62, 70, 120],
+            [44, 50, 92],
+            [26, 32, 62],
+            [236, 238, 246],
+            0.76,
+        ),
+        (
+            [150, 96, 148],
+            [255, 206, 168],
+            [156, 108, 138],
+            [92, 66, 104],
+            [255, 232, 204],
+            0.42,
+        ),
+        (
+            [120, 168, 176],
+            [232, 224, 190],
+            [132, 158, 128],
+            [70, 104, 78],
+            [255, 244, 206],
+            0.54,
+        ),
+    ];
+    let (top, bottom, far, near, sun_color, sun_at) = hours[hour % hours.len()];
+    let paint = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+    let turn_more = hour as f32 * 0.7;
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
         let c: [u8; 3] = std::array::from_fn(|i| (a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0)) as u8);
         Color32::from_rgb(c[0], c[1], c[2])
     };
-    let sky = |y: f32| mix([64.0, 92.0, 158.0], [255.0, 178.0, 122.0], y * 1.7);
+    let sky = |y: f32| mix(top.map(f32::from), bottom.map(f32::from), y * 1.7);
     let hill = |x: f32, at: f32, high: f32, turn: f32| {
-        at - high * ((x * turn).sin() * 0.6 + (x * turn * 2.3 + 1.0).sin() * 0.4)
+        let x = x * turn + turn_more;
+        at - high * (x.sin() * 0.6 + (x * 2.3 + 1.0).sin() * 0.4)
     };
     let mut pixels = vec![];
     for y in 0..high {
         for x in 0..wide {
             let (x, y) = (x as f32 / wide as f32, y as f32 / high as f32);
             let seen = if y < 0.62 { y } else { 1.24 - y };
-            let sun = ((x - 0.64) * 1.33).hypot(seen - 0.4) < 0.07;
+            let sun = ((x - sun_at) * 1.33).hypot(seen - 0.4) < 0.07;
             let color = if y > 0.9 - 0.1 * x + 0.01 * (x * 40.0).sin() {
                 Color32::from_rgb(24, 34, 48)
             } else if seen > hill(x, 0.56, 0.05, 9.0) {
-                Color32::from_rgb(48, 62, 96)
+                paint(near)
             } else if seen > hill(x, 0.46, 0.09, 6.0) {
-                Color32::from_rgb(98, 96, 140)
+                paint(far)
             } else if sun {
-                Color32::from_rgb(255, 236, 196)
+                paint(sun_color)
             } else {
                 sky(seen)
             };
@@ -1364,7 +1424,8 @@ fn the_pictures_of_the_page() {
         h.get_by_label(&format!("Open {name}")).click();
         h.run();
     }
-    h.hover_at(eframe::egui::pos2(1178.0, 738.0));
+    h.set_size(vec2(830.0, 545.0));
+    h.hover_at(eframe::egui::pos2(828.0, 543.0));
     h.run();
     shot(&mut h, "page-list");
 
@@ -1375,15 +1436,53 @@ fn the_pictures_of_the_page() {
         .click();
     h.run_steps(8);
     for wanted in h.state().link.desk.wanted() {
-        h.state().link.desk.give(wanted, Some(landscape()));
+        let small = landscape([480, 360], 0);
+        h.state().link.desk.give(wanted, Some(small));
     }
     h.run_steps(40);
-    shot(&mut h, "page-video");
     if camera::AVAILABLE {
         options(&mut h, "101APPLE/IMG_1843.MOV");
         shot(&mut h, "page-menu");
         h.get_by_label("Delete…").click();
         h.run_steps(40);
         shot(&mut h, "page-question");
+        h.key_press(Key::Escape);
+        h.run_steps(20);
     }
+
+    // The same video while it is played, among the others.
+    let lake = include_bytes!("../film/samples/lake.mp4");
+    let heavy = desk_file(&full(), "IMG_1843.MOV");
+    let desk = h.state().link.desk.clone();
+    h.set_size(vec2(780.0, 595.0));
+    h.run_steps(5);
+    h.get_by_label("Gallery").click();
+    h.run_steps(3);
+    let mut hour = 0;
+    for _ in 0..40 {
+        h.run_steps(2);
+        for wanted in desk.wanted() {
+            hour += 1;
+            let hour = if wanted == heavy { 0 } else { hour };
+            desk.give(wanted, Some(landscape([480, 360], hour)));
+        }
+    }
+    crate::reader::tests::phone(desk.parts.clone(), vec![(heavy, lake.to_vec())]);
+    wait_for(&mut h, "Big picture of 101APPLE/IMG_1843.MOV");
+    let bar = h.get_by_label("Moment").rect();
+    let at = bar.left_center() + vec2(bar.width() * 0.4, 0.0);
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(10);
+    h.key_press(Key::Space);
+    wait_for(&mut h, "Pause");
+    h.hover_at(eframe::egui::pos2(778.0, 593.0));
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    shot(&mut h, "page-gallery");
 }

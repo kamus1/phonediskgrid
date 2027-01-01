@@ -8,7 +8,10 @@
   - Did not work: the usual brightness for the videos with more light. The iPhone shows them darker, and now it is the same.
   - Did not work: one thread for each processor. It took twice the memory and it was not faster.
 - [x] The gallery: keys, arrows, row of small pictures, order, delete and leave
-- [ ] With the real phones: the big picture is the same as the small one, and a 4K video plays without stopping
+- [x] With the real phones: the big picture is the same as the small one, and long videos play without stopping
+  - Eight videos of an iPhone, up to 8.4 GB, appear in less than half a second and are 0.05 s behind at most
+- [ ] The two videos of 60 pictures a second do not lose pictures on the iPhone: about 37 are seen, up to 1.1 s behind the sound
+  - Did not work: changing the colours with several threads. 65 pictures a second instead of 64.
 - [x] On Windows
   - Did not work: going on with the parts of a file that were asked for and are not needed any more. A video took seconds.
 - [x] By hand: it is comfortable, and its look is approved

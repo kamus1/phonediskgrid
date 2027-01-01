@@ -476,6 +476,38 @@ mod tests {
         }
     }
 
+    /// A heavy video of this computer, in silence:
+    /// FILE=<video> cargo test --release -- --ignored --nocapture real_file
+    #[test]
+    #[ignore]
+    fn real_file() {
+        let file = std::env::var("FILE").unwrap();
+        let data: &'static [u8] = std::fs::read(&file).unwrap().leak();
+        let mut film = crate::film::Film::open(Box::new(Bytes(data)), &file, 1600, true).unwrap();
+        let (start, mut many) = (Instant::now(), 0);
+        while let Some(piece) = film.next(f64::MIN) {
+            match piece {
+                crate::film::Piece::Picture(_) => many += 1,
+                crate::film::Piece::End => break,
+                crate::film::Piece::Sound { .. } => {}
+            }
+        }
+        let most = f64::from(many) / start.elapsed().as_secs_f64();
+        println!("{most:.0} pictures a second at most");
+        drop(film);
+        let player = Player::new(|_| Box::new(Bytes(data)), &file, 1600, true, || {});
+        look(&player, |n| n.seconds > 0.0);
+        player.toggle();
+        let (start, mut behind) = (Instant::now(), 0f64);
+        let (seen, now) = look(&player, |n| !n.playing && start.elapsed().as_secs() > 1);
+        let first = seen[1];
+        for s in &seen[1..] {
+            behind = behind.max((s.0 - first.0) - (s.1 - first.1));
+        }
+        let rate = seen.len() as f64 / now.at;
+        println!("{rate:.0} pictures a second, {behind:.2} s behind");
+    }
+
     #[test]
     fn says_that_it_cannot() {
         let (_, now) = look(&play(b"this is not a video"), |n| n.failed);
