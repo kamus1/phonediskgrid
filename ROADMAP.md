@@ -1,6 +1,6 @@
 # Roadmap
 
-What comes next, in order. Each one is a change of its own. The first version is published when all of them are ready.
+What the first version, `v0.1.0`, has. Each one is a change of its own.
 
 1. ✅ **Colours and iCloud Drive.** The same parts that the iPhone shows in its settings, and each app with its own colour.
 2. ✅ **Where it is and how to delete it.** The path of what is chosen, ready to copy, and where on the iPhone it can be deleted.
@@ -10,7 +10,7 @@ What comes next, in order. Each one is a change of its own. The first version is
 6. ✅ **Android.** The same map for an Android phone, on Windows and Linux. It reads a real one on both, and deletes its files one by one. On Windows, deleting has only been tried with a made-up phone.
 7. ✅ **Gallery.** See the photos and the videos big, one after another with the keys or the mouse, play the videos, and delete from there.
 8. ✅ **In Spanish too.** The window and the page, in the language of the system or in the one that is chosen.
-9. **Download page.** The first version, ready to download.
+9. ✅ **Download page.** The first version, ready to download: https://kamus1.github.io/phonediskgrid/
 
 After the first version:
 
