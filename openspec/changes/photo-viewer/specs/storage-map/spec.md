@@ -2,8 +2,7 @@
 
 ### Requirement: See the photo or the video
 The window SHALL show what a photo or a video of the camera roll looks like, so that it is known before deciding to
-delete it. It uses the still picture that the iPhone keeps of each one, so nothing else has to be installed. Videos are
-not played.
+delete it. It uses the still picture that the iPhone keeps of each one, so nothing else has to be installed.
 
 #### Scenario: Point at it
 - **WHEN** the pointer is on a photo or a video, in the grid or in the list of the biggest files
@@ -11,7 +10,7 @@ not played.
 
 #### Scenario: Choose it
 - **WHEN** a photo or a video is chosen
-- **THEN** its picture is in the card, and a click on it shows it bigger
+- **THEN** its picture is in the card, and a click on it opens it in the gallery
 
 #### Scenario: Video
 - **WHEN** what is shown is a video

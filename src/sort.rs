@@ -556,6 +556,13 @@ fn extension(name: &str) -> String {
     end.to_ascii_lowercase()
 }
 
+pub fn is_photo(name: &str) -> bool {
+    let photo = [
+        "heic", "heif", "jpg", "jpeg", "png", "gif", "webp", "bmp", "dng", "avif",
+    ];
+    photo.contains(&extension(name).as_str())
+}
+
 pub fn is_video(name: &str) -> bool {
     let video = ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "webm"];
     video.contains(&extension(name).as_str())

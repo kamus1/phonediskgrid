@@ -275,7 +275,7 @@ fn the_list_opens_folders_in_place_and_keeps_the_view() {
 }
 
 #[test]
-fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
+fn a_photo_is_seen_in_the_card_and_in_the_gallery_with_a_click() {
     let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(example(1)));
     let desk = h.state().link.desk.clone();
     h.get_by_label("Biggest files").click();
@@ -307,17 +307,12 @@ fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
     h.get_by_label("100APPLE/IMG_0529V.MOV");
 
     h.get_all_by_label(name).last().unwrap().click();
-    h.run();
-    let wide = |h: &Window| {
-        let all = h.get_all_by_label(name).map(|n| n.rect().width());
-        all.fold(0.0, f32::max)
-    };
-    assert!(wide(&h) > small.width() * 2.0);
-    shot(&mut h, "picture-big-dark");
-    // Escape only closes the picture.
+    h.run_steps(3);
+    h.get_by_label("Small picture of 100APPLE/IMG_0529V.MOV");
+    // Escape goes back to the same place.
     h.key_press(Key::Escape);
     h.run();
-    assert_eq!(wide(&h), small.width());
+    assert_eq!(h.get_all_by_label(name).last().unwrap().rect(), small);
 
     // One that this iPhone does not have.
     h.get_by_label("Contents").click();
@@ -334,6 +329,138 @@ fn a_photo_is_seen_in_the_card_and_bigger_with_a_click() {
     desk.give(desk.wanted()[0].clone(), None);
     h.run();
     h.get_by_label("No picture");
+}
+
+/// Until it is there: what is read from the phone and understood goes at its own pace.
+fn wait_for(h: &mut Window, name: &str) {
+    let start = std::time::Instant::now();
+    while h.query_all_by_label(name).next().is_none() {
+        assert!(start.elapsed().as_secs() < 20, "there is no {name}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
+}
+
+#[test]
+fn the_gallery_goes_from_one_to_the_next() {
+    use crate::{film::tests, pictures::Wanted, reader, tree::ROOT};
+    const M: u64 = 1_000_000;
+    let about = Details {
+        name: "Ana's iPhone".into(),
+        total: 128_000 * M,
+        free: 60_000 * M,
+        ..Default::default()
+    };
+    let files = [
+        ("IMG_0001.HEIC", 3, 40, tests::TILES),
+        ("IMG_0002.MOV", 90, 30, tests::VIDEO),
+        ("IMG_0003.HEIC", 5, 20, b"it is broken"),
+        ("IMG_0003.MOV", 4, 20, tests::VIDEO),
+        ("IMG_0004.HEIC", 2, 10, tests::TILES),
+    ];
+    let media = files.map(|(name, size, day, data)| Media {
+        path: format!("/DCIM/100APPLE/{name}"),
+        size: size * M,
+        exact: data.len() as u64,
+        modified: 1_790_000_000 + day * 86_400,
+    });
+    let mut phone = from_cable(about, &media, &[], Default::default());
+    phone.installed = Some(Installed::new("one", &[]));
+    let (mut all, mut pending) = (vec![], vec![ROOT]);
+    while let Some(id) = pending.pop() {
+        pending.extend(&phone.tree[id].children);
+        all.extend(Wanted::new(&phone.tree, id));
+    }
+    let all: Vec<_> = all
+        .into_iter()
+        .map(|w| {
+            let data = files.iter().find(|f| w.path.ends_with(f.0)).unwrap().3;
+            (w, data.to_vec())
+        })
+        .collect();
+    assert_eq!(all.len(), 5);
+
+    let (mut h, mut orders) = window(Theme::Dark, NORMAL, Some(phone));
+    let desk = h.state().link.desk.clone();
+    let small = |h: &mut Window| {
+        // The small pictures, as they are asked for.
+        for _ in 0..6 {
+            h.run_steps(2);
+            for w in desk.wanted() {
+                let color = Color32::from_rgb(w.size as u8, 120, 160);
+                desk.give(w, Some(ColorImage::filled([160, 120], color)));
+            }
+        }
+    };
+    h.get_by_label("Gallery").click();
+    h.run();
+    h.get_by_label("Plug the phone in");
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "one".into();
+    reader::tests::phone(desk.parts.clone(), all);
+    small(&mut h);
+    while orders.try_recv().is_ok() {}
+
+    // By date, without the part of the Live Photo that moves.
+    wait_for(&mut h, "Big picture of 100APPLE/IMG_0001.HEIC");
+    shot(&mut h, "gallery-photo-dark");
+    assert!(h.query_by_label("Previous").is_none());
+    h.key_press(Key::ArrowRight);
+    wait_for(&mut h, "Big picture of 100APPLE/IMG_0002.MOV");
+    wait_for(&mut h, "Play");
+    shot(&mut h, "gallery-video-dark");
+    h.key_press(Key::Space);
+    wait_for(&mut h, "Pause");
+    h.key_press(Key::Space);
+    wait_for(&mut h, "Play");
+    h.get_by_label("Moment");
+    h.set_size(SMALL);
+    h.ctx.set_theme(Theme::Light);
+    h.run_steps(5);
+    shot(&mut h, "gallery-small-light");
+    h.set_size(NORMAL);
+    h.ctx.set_theme(Theme::Dark);
+    h.run_steps(5);
+    h.get_by_label("Next").click();
+    wait_for(&mut h, "It cannot be opened");
+    h.get_by_label("Small picture of 100APPLE/IMG_0003.HEIC");
+    shot(&mut h, "gallery-broken-dark");
+    h.key_press(Key::End);
+    wait_for(&mut h, "Big picture of 100APPLE/IMG_0004.HEIC");
+    assert!(h.query_by_label("Next").is_none());
+
+    // By size, it is the same one in another place.
+    h.get_by_label("Biggest").click();
+    wait_for(&mut h, "Big picture of 100APPLE/IMG_0004.HEIC");
+    h.key_press(Key::Home);
+    wait_for(&mut h, "Big picture of 100APPLE/IMG_0002.MOV");
+    h.get_by_label("Newest").click();
+    h.run_steps(3);
+
+    // The same question as always, and then the next one is there.
+    if camera::AVAILABLE {
+        h.key_press(Key::Delete);
+        h.run_steps(40);
+        h.get_by_label("Delete IMG_0002.MOV?");
+        h.key_press(Key::ArrowRight);
+        h.run_steps(3);
+        h.get_by_label("Delete").click();
+        h.run_steps(3);
+        let Ok(Order::Delete(gone)) = orders.try_recv() else {
+            panic!("it was not asked for");
+        };
+        h.state_mut().link.status().deleted = Some(gone);
+        wait_for(&mut h, "Small picture of 100APPLE/IMG_0003.HEIC");
+        h.state_mut().link.status().udid = "two".into();
+        h.run_steps(3);
+        h.get_by_label("Delete, not available");
+    }
+
+    // Outside, the last one that was seen is chosen.
+    h.get_by_label("Close").click();
+    h.run();
+    h.get_by_label("About 100APPLE/IMG_0003.HEIC");
+    h.get_by_label("Grid");
 }
 
 #[test]

@@ -10,6 +10,7 @@ use std::{ops::Range, rc::Rc};
 
 use crate::{
     advice::{Step, how_to_delete, what_it_is},
+    gallery::{self, Act, Gallery},
     list::List,
     map::{Layout, Look, Motion, Tile},
     menu::{self, Choice, Mark, Menu, Offer, Outside, Question, mark_button},
@@ -33,6 +34,7 @@ const PLACES: usize = 3;
 enum Mode {
     Grid,
     List,
+    Gallery,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -44,9 +46,10 @@ enum View {
 pub struct Viewer {
     pub phone: Phone,
     album: Rc<Album>,
-    /// If the picture of the chosen one is shown bigger.
-    big: bool,
     mode: Mode,
+    /// The one before the gallery.
+    before: Mode,
+    gallery: Gallery,
     folders: List,
     /// The folder that the grid is in.
     here: Id,
@@ -80,8 +83,9 @@ impl Viewer {
         let mut me = Self {
             phone,
             album,
-            big: false,
             mode: before.map_or(Mode::Grid, |b| b.mode),
+            before: before.map_or(Mode::Grid, |b| b.before),
+            gallery: Gallery::new(before.map(|b| &b.gallery)),
             folders: List::new(before.map(|b| &b.folders)),
             here: ROOT,
             chosen: None,
@@ -123,6 +127,7 @@ impl Viewer {
         self.here = tree.closest_in(self.here, tree);
         self.chosen = self.chosen.and_then(|id| tree.same_in(id, tree));
         self.folders.refresh();
+        self.gallery.refresh();
         (self.over_map, self.over_list) = (None, None);
         // The list keeps its place: in it there is only one less.
         self.rows.retain(|&id| tree.same_in(id, tree).is_some());
@@ -159,8 +164,9 @@ impl Viewer {
             copy: !tree.places(id).is_empty(),
             other: match self.mode {
                 Mode::Grid => ("Show in list", Mark::List),
-                Mode::List => ("Show in grid", Mark::Grid),
+                _ => ("Show in grid", Mark::Grid),
             },
+            gallery: self.mode != Mode::Gallery && gallery::has_some(tree, id),
             delete: match &doomed {
                 Ok((id, doomed)) => Ok((*id, &doomed.name)),
                 Err(why) => Err(why),
@@ -175,8 +181,12 @@ impl Viewer {
             }
             Some(Choice::Switch) => self.change(match self.mode {
                 Mode::Grid => Mode::List,
-                Mode::List => Mode::Grid,
+                _ => Mode::Grid,
             }),
+            Some(Choice::Gallery) => {
+                self.chosen = Some(id);
+                self.change(Mode::Gallery);
+            }
             Some(Choice::Delete) => {
                 let now = ui.input(|i| i.time);
                 self.question = doomed.ok().map(|(id, _)| Question::new(id, now));
@@ -202,11 +212,33 @@ impl Viewer {
         }
     }
 
-    /// Changes between the grid and the list, without losing the place.
+    /// Changes how everything is shown, without losing the place.
     fn change(&mut self, mode: Mode) {
-        self.mode = mode;
+        let before = std::mem::replace(&mut self.mode, mode);
         let tree = &self.phone.tree;
+        if before == Mode::Gallery {
+            self.gallery.stop();
+        }
         match mode {
+            Mode::Gallery => {
+                self.before = before;
+                let folder = self.chosen.filter(|&id| !tree[id].children.is_empty());
+                let from = match before {
+                    Mode::List => ROOT,
+                    _ => self.here,
+                };
+                let places = [folder.unwrap_or(from), ROOT];
+                let place = places.into_iter().find(|&id| gallery::has_some(tree, id));
+                self.here = place.unwrap_or(ROOT);
+            }
+            // The place is still the same one, if it is inside.
+            Mode::Grid
+                if before == Mode::Gallery
+                    && let Some(id) = self.chosen
+                    && tree.step_towards(self.here, id).is_some() =>
+            {
+                self.reveal = 4;
+            }
             Mode::List => {
                 let id = self.chosen.unwrap_or(self.here);
                 if id != ROOT {
@@ -300,10 +332,9 @@ impl Viewer {
     }
 
     fn crumbs(&mut self, ui: &mut Ui, p: &Palette) {
-        let here = if self.mode == Mode::Grid {
-            self.here
-        } else {
-            ROOT
+        let here = match self.mode {
+            Mode::List => ROOT,
+            _ => self.here,
         };
         let path = self.phone.tree.path(here);
         let mut change = None;
@@ -347,12 +378,12 @@ impl Viewer {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let on = usize::from(self.mode == Mode::List);
-                change = widgets::tabs(ui, vec2(112.0, 30.0), ["Grid", "List"], on, p);
+                let names = ["Grid", "List", "Gallery"];
+                change = widgets::tabs(ui, vec2(196.0, 30.0), names, self.mode as usize, p);
             });
         });
         if let Some(tab) = change {
-            self.change([Mode::Grid, Mode::List][tab]);
+            self.change([Mode::Grid, Mode::List, Mode::Gallery][tab]);
         }
     }
 
@@ -627,9 +658,11 @@ impl Viewer {
             let room = vec2(ui.available_width(), tall);
             let r = widgets::picture_of(ui, &picture, &n.name, room, p);
             if matches!(picture, Picture::Ready(_))
-                && r.on_hover_cursor(CursorIcon::ZoomIn).clicked()
+                && r.on_hover_cursor(CursorIcon::PointingHand).clicked()
             {
-                self.big = true;
+                self.change(Mode::Gallery);
+                ui.ctx().request_repaint();
+                return;
             }
             ui.add_space(4.0);
         }
@@ -709,18 +742,22 @@ impl Viewer {
     /// Draws everything. Returns what has to be deleted.
     pub fn show(&mut self, ui: &mut Ui, outside: &Outside, p: &Palette) -> Option<Doomed> {
         let back = !egui::Popup::is_any_open(ui.ctx())
-            && !self.big
             && self.question.is_none()
             && ui.input(|i| {
                 i.key_pressed(Key::Escape)
                     || i.key_pressed(Key::Backspace)
                     || i.pointer.button_clicked(PointerButton::Extra1)
             });
-        if back && self.mode == Mode::List {
+        if back && self.mode == Mode::Gallery {
+            self.change(self.before);
+        } else if back && self.mode == Mode::List {
             self.chosen = None;
         } else if back {
             // At the top there is nowhere to go back to, but a file can be left.
             self.enter(self.phone.tree[self.here].parent);
+        }
+        if self.mode == Mode::Gallery {
+            return self.in_gallery(ui, outside, p);
         }
         let frame = widgets::margin(p, 22, 22, 0, 6);
         widgets::top("disk", frame, ui, |ui| self.disk(ui, p));
@@ -759,9 +796,54 @@ impl Viewer {
                             ui.ctx().request_repaint();
                         }
                     }
+                    Mode::Gallery => {}
                 }
             });
-        self.bigger(ui, p);
+        self.over_it(ui, outside, p)
+    }
+
+    /// The photos and the videos, over all the room that there is.
+    fn in_gallery(&mut self, ui: &mut Ui, outside: &Outside, p: &Palette) -> Option<Doomed> {
+        let free = !egui::Popup::is_any_open(ui.ctx()) && self.question.is_none();
+        egui::CentralPanel::default()
+            .frame(widgets::margin(p, 22, 22, 4, 12))
+            .show(ui, |ui| {
+                let left = ui.max_rect().left();
+                self.crumbs(ui, p);
+                if self.mode != Mode::Gallery {
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let area = ui.available_rect_before_wrap().with_min_x(left);
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+                let phone = &self.phone;
+                let cannot = |id| menu::deletable(phone, id, outside).err();
+                let place = (self.here, self.chosen);
+                let (seen, act) =
+                    self.gallery
+                        .show(ui, &phone.tree, place, &self.album, cannot, free, p);
+                if seen != self.chosen {
+                    self.chosen = seen;
+                    ui.ctx().request_repaint();
+                }
+                match act {
+                    Some(Act::Leave) => {
+                        self.change(self.before);
+                        ui.ctx().request_repaint();
+                    }
+                    Some(Act::Delete(id)) => {
+                        let now = ui.input(|i| i.time);
+                        self.question = Some(Question::new(id, now));
+                    }
+                    Some(Act::Options(id)) => self.options(ui, id),
+                    None => {}
+                }
+            });
+        self.over_it(ui, outside, p)
+    }
+
+    /// The menu, and the question. Returns what has to be deleted.
+    fn over_it(&mut self, ui: &Ui, outside: &Outside, p: &Palette) -> Option<Doomed> {
         self.menu(ui, outside, p);
         let mut doomed = None;
         if let Some(question) = &mut self.question {
@@ -797,38 +879,6 @@ impl Viewer {
             widgets::bottom("card", around(8), ui, |ui| self.framed(ui, most, p));
         }
         self.list(ui, p);
-    }
-
-    /// The picture of the chosen one, over the whole window.
-    fn bigger(&mut self, ui: &Ui, p: &Palette) {
-        let wanted = self.chosen.and_then(|id| Wanted::new(&self.phone.tree, id));
-        let Some((id, wanted)) = self.chosen.zip(wanted).filter(|_| self.big) else {
-            self.big = false;
-            return;
-        };
-        let picture = self.album.get(&wanted);
-        let frame = Frame::new()
-            .fill(p.surface)
-            .stroke(Stroke::new(1.0, p.line))
-            .corner_radius(14)
-            .inner_margin(12.0);
-        let shown = egui::Modal::new(egui::Id::unique("picture"))
-            .frame(frame)
-            .show(ui.ctx(), |ui| {
-                // They are small: at more than double their size there is nothing else to see.
-                let size = match &picture {
-                    Picture::Ready(t) => t.resolution_vec2(),
-                    _ => vec2(480.0, 360.0),
-                };
-                let room = ui.ctx().content_rect().size() - vec2(80.0, 100.0);
-                let scale = (room / size).min_elem().clamp(0.1, 2.0);
-                let name = &self.phone.tree[id].name;
-                let r = widgets::picture_of(ui, &picture, name, size * scale, p);
-                r.on_hover_cursor(CursorIcon::ZoomOut).clicked()
-            });
-        if shown.inner || shown.should_close() {
-            self.big = false;
-        }
     }
 }
 

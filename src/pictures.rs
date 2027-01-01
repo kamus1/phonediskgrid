@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    io::SeekFrom,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -13,17 +14,20 @@ use idevice::{
     afc::{AfcClient, opcode::AfcFopenMode},
     provider::UsbmuxdProvider,
 };
-use tokio::{sync::Notify, time::sleep};
+use tokio::{io::AsyncSeekExt, sync::Notify, time::sleep};
 
 use crate::{
     phone::{Redraw, info, list, open},
+    reader::{PART, Part, Request, Requests},
     sort::{CAMERA, MEDIA, is_video},
     tree::{Id, Kind, Tree},
 };
 
 const THUMBNAILS: &str = "/PhotoData/Thumbnails/V2";
+/// What was changed with the Photos app, beside the photo as it was.
+const CHANGED: &str = "/PhotoData/Mutations";
 /// The pictures that stay in memory.
-const MOST: usize = 80;
+const MOST: usize = 120;
 
 /// A file of the camera roll. With its size and its date, to know that it is the same one.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -72,6 +76,8 @@ pub struct Desk {
     wanted: Mutex<Vec<Wanted>>,
     ring: Notify,
     found: Mutex<Vec<(Wanted, Option<ColorImage>)>>,
+    /// The parts of whole files that the gallery needs.
+    pub parts: Arc<Requests>,
 }
 
 fn lock<T>(x: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,10 +128,18 @@ impl Desk {
 /// The pictures that the window has.
 pub struct Album {
     desk: Arc<Desk>,
-    known: RefCell<HashMap<Wanted, Option<TextureHandle>>>,
+    known: RefCell<HashMap<Wanted, Known>>,
+    /// How many frames there have been.
+    now: Cell<u64>,
     /// What was looked for in this frame and is not here yet.
     missing: RefCell<Vec<Wanted>>,
     plugged: Cell<bool>,
+}
+
+struct Known {
+    picture: Option<TextureHandle>,
+    /// The last frame where it was needed.
+    used: u64,
 }
 
 pub enum Picture {
@@ -140,6 +154,7 @@ impl Album {
         Self {
             desk,
             known: RefCell::default(),
+            now: Cell::new(0),
             missing: RefCell::default(),
             plugged: Cell::new(false),
         }
@@ -148,14 +163,20 @@ impl Album {
     /// At the start of each frame.
     pub fn receive(&self, ctx: &Context, plugged: bool) {
         self.plugged.set(plugged);
+        self.desk.parts.open(plugged);
+        let now = self.now.get() + 1;
+        self.now.set(now);
         let mut known = self.known.borrow_mut();
         for (wanted, picture) in lock(&self.desk.found).drain(..) {
-            if known.len() >= MOST {
-                known.clear();
+            let oldest = known.iter().min_by_key(|k| k.1.used);
+            if known.len() >= MOST
+                && let Some(oldest) = oldest.map(|k| k.0.clone())
+            {
+                known.remove(&oldest);
             }
             let options = TextureOptions::LINEAR;
             let picture = picture.map(|p| ctx.load_texture(&wanted.path, p, options));
-            known.insert(wanted, picture);
+            known.insert(wanted, Known { picture, used: now });
         }
     }
 
@@ -164,8 +185,22 @@ impl Album {
         self.desk.ask(self.missing.take());
     }
 
+    pub fn is_plugged(&self) -> bool {
+        self.plugged.get()
+    }
+
+    /// Where the parts of whole files are asked for.
+    pub fn parts(&self) -> Arc<Requests> {
+        self.desk.parts.clone()
+    }
+
     pub fn get(&self, wanted: &Wanted) -> Picture {
-        match self.known.borrow().get(wanted) {
+        let mut known = self.known.borrow_mut();
+        let known = known.get_mut(wanted).map(|k| {
+            k.used = self.now.get();
+            &k.picture
+        });
+        match known {
             Some(Some(picture)) => Picture::Ready(picture.clone()),
             Some(None) => Picture::Nothing("No picture"),
             None if !self.plugged.get() => Picture::Nothing("Plug the phone in"),
@@ -204,6 +239,83 @@ pub async fn serve(provider: UsbmuxdProvider, desk: Arc<Desk>, redraw: Redraw) {
             }
         }
     }
+}
+
+/// Gives the parts of the files that the gallery needs, while the iPhone is plugged in.
+pub async fn serve_parts(provider: UsbmuxdProvider, requests: Arc<Requests>) {
+    let mut line = None;
+    // The last file that was asked for, where it is and how long it is.
+    let mut last: Option<(Wanted, String, u64)> = None;
+    loop {
+        let request = requests.next().await;
+        // A connection can be too old: the second time it is a new one.
+        let mut part = None;
+        for _ in 0..2 {
+            let found = async {
+                let afc = match &mut line {
+                    Some(afc) => afc,
+                    None => line.insert(open::<AfcClient>(&provider).await?),
+                };
+                read_part(afc, &request, &mut last).await
+            };
+            match found.await {
+                Ok(found) => {
+                    part = found;
+                    break;
+                }
+                Err(_) => (line, last) = (None, None),
+            }
+        }
+        request.give(part);
+    }
+}
+
+async fn read_part(
+    afc: &mut AfcClient,
+    request: &Request,
+    last: &mut Option<(Wanted, String, u64)>,
+) -> Result<Option<Part>, IdeviceError> {
+    let file = &request.file;
+    if last.as_ref().is_none_or(|l| l.0 != *file) {
+        if !still(afc, file).await? {
+            return Ok(None);
+        }
+        let path = as_it_is_seen(afc, &file.path).await?;
+        let Some(about) = info(afc, &path).await? else {
+            return Ok(None);
+        };
+        *last = Some((file.clone(), path, about.size()));
+    }
+    let Some((_, path, total)) = last else {
+        return Ok(None);
+    };
+    let mut file = match afc.open(path.clone(), AfcFopenMode::RdOnly).await {
+        Ok(file) => file,
+        Err(IdeviceError::Afc(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let data = async {
+        file.seek(SeekFrom::Start(request.at)).await?;
+        let many = total.saturating_sub(request.at).min(PART as u64);
+        file.read_n(many as usize).await
+    };
+    let data = data.await;
+    file.close().await?;
+    Ok(Some(Part {
+        total: *total,
+        data: data?,
+    }))
+}
+
+/// The photo with the changes that were made to it, if there are any.
+async fn as_it_is_seen(afc: &mut AfcClient, path: &str) -> Result<String, IdeviceError> {
+    let (base, _) = path.rsplit_once('.').unwrap_or((path, ""));
+    let inside = list(afc, &format!("{CHANGED}{base}/Adjustments")).await?;
+    let changed = inside.into_iter().find(|p| {
+        let name = p.rsplit('/').next().unwrap_or("");
+        name.starts_with("FullSizeRender.") && is_video(name) == is_video(path)
+    });
+    Ok(changed.unwrap_or_else(|| path.into()))
 }
 
 /// If the file is on the iPhone, and it is the same one.

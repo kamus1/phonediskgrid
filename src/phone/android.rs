@@ -21,6 +21,7 @@ use crate::{
     camera::Ask,
     mtp::{Files, Place},
     pictures::decode,
+    reader::{PART, Part},
 };
 
 /// Telling each file would take longer than reading it.
@@ -238,6 +239,18 @@ impl Hands {
                         self.desk.give(wanted, picture);
                         (self.redraw)();
                     }
+                    there
+                }
+                request = self.desk.parts.next() => {
+                    let (file, at) = (request.file.clone(), request.at);
+                    let part = line.ask(move |files| {
+                        files.part(&file.path, file.size, file.modified, at, PART as u32)
+                    });
+                    let part = part.await;
+                    let there = part.is_ok();
+                    let part = part.ok().flatten();
+                    let total = request.file.size;
+                    request.give(part.map(|data| Part { total, data }));
                     there
                 }
                 () = self.left(this) => false,

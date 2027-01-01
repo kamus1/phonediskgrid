@@ -102,6 +102,7 @@ pub enum Choice {
     Open,
     Copy,
     Switch,
+    Gallery,
     Delete,
 }
 
@@ -118,6 +119,8 @@ pub struct Offer<'a> {
     pub copy: bool,
     /// The name of the other view, and its picture.
     pub other: (&'a str, Mark),
+    /// It is a photo or a video, and it is not being seen big.
+    pub gallery: bool,
     /// What would be deleted and its name, or why it cannot be.
     pub delete: Result<(Id, &'a str), &'a str>,
 }
@@ -156,6 +159,9 @@ impl Menu {
                 }
                 if offer.copy && row(ui, "Copy path", Mark::Copy, p.ink, p).clicked() {
                     choice = Some(Choice::Copy);
+                }
+                if offer.gallery && row(ui, "Show in gallery", Mark::Photo, p.ink, p).clicked() {
+                    choice = Some(Choice::Gallery);
                 }
                 if row(ui, offer.other.0, offer.other.1, p.ink, p).clicked() {
                     choice = Some(Choice::Switch);
@@ -264,6 +270,14 @@ pub enum Mark {
     Grid,
     List,
     Bin,
+    Photo,
+    Cross,
+    Back,
+    Next,
+    Play,
+    Pause,
+    Sound,
+    Silent,
 }
 
 impl Mark {
@@ -322,6 +336,48 @@ impl Mark {
                 path(&[(-4.6, -4.0), (-3.9, 6.2), (3.9, 6.2), (4.6, -4.0)]);
                 path(&[(-1.6, -1.2), (-1.4, 3.6)]);
                 path(&[(1.6, -1.2), (1.4, 3.6)]);
+            }
+            Self::Photo => {
+                painter.rect_stroke(rect(-6.5, -5.5, 13.0, 11.0), 2, pen, middle);
+                painter.circle_filled(c + vec2(3.0, -2.0), 1.3, color);
+                path(&[
+                    (-6.0, 3.8),
+                    (-2.2, -0.8),
+                    (1.0, 2.6),
+                    (2.8, 1.0),
+                    (6.0, 4.0),
+                ]);
+            }
+            Self::Cross => {
+                path(&[(-4.5, -4.5), (4.5, 4.5)]);
+                path(&[(4.5, -4.5), (-4.5, 4.5)]);
+            }
+            Self::Back => path(&[(2.5, -6.0), (-3.5, 0.0), (2.5, 6.0)]),
+            Self::Next => path(&[(-2.5, -6.0), (3.5, 0.0), (-2.5, 6.0)]),
+            Self::Play => {
+                let points = [vec2(-4.0, -6.0), vec2(6.5, 0.0), vec2(-4.0, 6.0)];
+                let points = points.map(|v| c + v).to_vec();
+                painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+            }
+            Self::Pause => {
+                painter.rect_filled(rect(-5.0, -6.0, 3.6, 12.0), 1, color);
+                painter.rect_filled(rect(1.4, -6.0, 3.6, 12.0), 1, color);
+            }
+            Self::Sound | Self::Silent => {
+                let all = [(-6.5, -2.2), (-4.0, -2.2), (-0.5, -5.5), (-0.5, 5.5)];
+                path(&[&all[..], &[(-4.0, 2.2), (-6.5, 2.2), (-6.5, -2.2)]].concat());
+                if let Self::Silent = self {
+                    path(&[(2.5, -2.5), (7.0, 2.5)]);
+                    path(&[(7.0, -2.5), (2.5, 2.5)]);
+                    return;
+                }
+                for far in [3.2, 6.4] {
+                    let arc = (-4..=4).map(|i| {
+                        let d = egui::Vec2::angled(i as f32 * 0.2);
+                        c + vec2(0.3, 0.0) + d * far
+                    });
+                    painter.line(arc.collect(), pen);
+                }
             }
         }
     }

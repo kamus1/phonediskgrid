@@ -2974,6 +2974,7 @@ dependencies = [
 name = "phonediskgrid"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "chrono",
  "eframe",
  "egui_kittest",
@@ -2981,6 +2982,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "idevice",
  "image",
+ "libloading",
  "nusb",
  "plist",
  "rfd",

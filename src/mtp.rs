@@ -11,6 +11,9 @@ use crate::camera::{
 
 const STORE: u16 = 0x1005;
 const PICTURE: u16 = 0x100a;
+/// A part of a file. The second one is only of Android, for the files that are too long for the first.
+const PART: u16 = 0x101b;
+const PART_OF_BIG: u16 = 0x95c1;
 const SETTING: u16 = 0x1015;
 /// One detail of one file, and one detail of all that is in a folder.
 const DETAIL: u16 = 0x9803;
@@ -195,6 +198,8 @@ pub struct Files<A> {
     fast: Fast,
     /// What has been read to find a file by its path.
     known: HashMap<(u32, u32), Vec<Thing>>,
+    /// The file that is being read in parts.
+    open: Option<(String, u64, u32, u32)>,
 }
 
 impl<A: Ask> Files<A> {
@@ -212,6 +217,7 @@ impl<A: Ask> Files<A> {
             about,
             fast,
             known: HashMap::new(),
+            open: None,
         })
     }
 
@@ -404,6 +410,15 @@ impl<A: Ask> Files<A> {
         size: u64,
         modified: u32,
     ) -> Result<Option<Vec<u8>>, String> {
+        let Some(handle) = self.same(path, size, modified)? else {
+            return Ok(None);
+        };
+        let (answer, data) = self.phone.ask(PICTURE, &[handle], SHORT)?;
+        Ok((answer == OK).then_some(data))
+    }
+
+    /// Its number, if it is still the same one.
+    fn same(&mut self, path: &str, size: u64, modified: u32) -> Result<Option<u32>, String> {
         // What was read before can be old: the second time it is read again.
         for _ in 0..2 {
             if let Some(thing) = self.find(path)?
@@ -411,12 +426,45 @@ impl<A: Ask> Files<A> {
                 && let Some(now) = self.thing(thing.handle)?
                 && (&now.name, now.size) == (&thing.name, size)
             {
-                let (answer, data) = self.phone.ask(PICTURE, &[thing.handle], SHORT)?;
-                return Ok((answer == OK).then_some(data));
+                return Ok(Some(thing.handle));
             }
             self.known.clear();
         }
         Ok(None)
+    }
+
+    /// At most `many` bytes of a file, if it is still the same one.
+    pub fn part(
+        &mut self,
+        path: &str,
+        size: u64,
+        modified: u32,
+        at: u64,
+        many: u32,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let open = self.open.take();
+        let open = open.filter(|o| (&*o.0, o.1, o.2) == (path, size, modified));
+        let handle = match &open {
+            Some(open) => open.3,
+            None => match self.same(path, size, modified)? {
+                Some(handle) => handle,
+                None => return Ok(None),
+            },
+        };
+        let (low, high) = (at as u32, (at >> 32) as u32);
+        let (what, about) = if self.about.can.contains(&PART_OF_BIG) {
+            (PART_OF_BIG, vec![handle, low, high, many])
+        } else if self.about.can.contains(&PART) && high == 0 {
+            (PART, vec![handle, low, many])
+        } else {
+            return Ok(None);
+        };
+        let (answer, data) = self.phone.ask(what, &about, LONG)?;
+        if answer != OK {
+            return Ok(None);
+        }
+        self.open = Some((path.into(), size, modified, handle));
+        Ok(Some(data))
     }
 
     /// The file, only if it is sure that it is still the same one. An error if the phone went away; inside, the
@@ -503,6 +551,7 @@ impl<A: Ask> Files<A> {
     /// Before reading the phone again.
     pub fn forget(&mut self) {
         self.known.clear();
+        self.open = None;
     }
 }
 
@@ -903,6 +952,39 @@ mod tests {
         phone.change(|p| p.rename(at, "a.mp4"));
         let path = "Internal shared storage/DCIM/Camera/a.mp4";
         assert_eq!(files.picture(path, 3_000_000, date), Ok(None));
+    }
+
+    #[test]
+    fn a_part_is_of_the_same_file() {
+        let phone = phone();
+        let mut files = Files::new(phone.clone()).unwrap();
+        let path = "Internal shared storage/DCIM/Camera/b.mp4";
+        let at = phone.handle("b.mp4");
+        let (size, date) = (phone.size("b.mp4"), made_up::NOW as u32 + at);
+        let inside = |from: u64, many: u64| {
+            let all = from..size.min(from + many);
+            Some(all.map(|i| made_up::inside(at, i)).collect::<Vec<_>>())
+        };
+        assert!(size > FULL, "it does not fit in the numbers of before");
+        for from in [0, 1000, FULL + 5, size - 10, size] {
+            let part = files.part(path, size, date, from, 64).unwrap();
+            assert_eq!(part, inside(from, 64), "{from}");
+        }
+        // After the first one, each part is only one question.
+        let before = phone.asked();
+        assert!(files.part(path, size, date, 64, 64).unwrap().is_some());
+        assert_eq!(phone.asked() - before, 1);
+        for (size, date) in [(size - 1, date), (size, date + 1)] {
+            assert_eq!(files.part(path, size, date, 0, 64), Ok(None));
+        }
+        // An older one reaches as far as it can.
+        phone.change(|p| p.big = false);
+        let mut files = Files::new(phone.clone()).unwrap();
+        assert_eq!(files.part(path, size, date, 9, 64).unwrap(), inside(9, 64));
+        assert_eq!(files.part(path, size, date, FULL + 5, 64), Ok(None));
+        // It is deleted in between.
+        phone.change(|p| p.remove("b.mp4"));
+        assert_eq!(files.part(path, size, date, 0, 64), Ok(None));
     }
 
     #[test]

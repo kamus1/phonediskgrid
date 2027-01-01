@@ -1,0 +1,14 @@
+- [x] What understands the photos and the videos is built inside of the program, for Linux and for Windows
+  - Did not work: what each system already has. Many Windows do not understand the videos of an iPhone.
+  - Did not work: the headers of Microsoft before the ones of clang. The program could not be linked.
+- [x] A part of a file is read from an iPhone and from an Android, only if it is still the same file
+- [x] Photos are seen with all their detail, the right way up
+  - Did not work: trusting the name. Some photos that say `.png` are not.
+- [x] Videos are played with their sound, and can be stopped and moved
+  - Did not work: the usual brightness for the videos with more light. The iPhone shows them darker, and now it is the same.
+  - Did not work: one thread for each processor. It took twice the memory and it was not faster.
+- [x] The gallery: keys, arrows, row of small pictures, order, delete and leave
+- [ ] With the real phones: the big picture is the same as the small one, and a 4K video plays without stopping
+- [x] On Windows
+  - Did not work: going on with the parts of a file that were asked for and are not needed any more. A video took seconds.
+- [x] By hand: it is comfortable, and its look is approved

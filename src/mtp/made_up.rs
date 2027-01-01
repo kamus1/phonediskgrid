@@ -57,6 +57,8 @@ pub struct State {
     pub stores: Vec<u32>,
     pub way: Way,
     pub bin: Bin,
+    /// If it can give a part of the files that are very big.
+    pub big: bool,
     /// How it says that it shows all of its files.
     pub kind: u32,
     pub extension: &'static str,
@@ -92,6 +94,11 @@ fn date(handle: u32) -> String {
 }
 
 /// The small picture of each photo.
+/// What a file has there.
+pub fn inside(handle: u32, at: u64) -> u8 {
+    (at * u64::from(handle) / 3) as u8
+}
+
 pub fn picture() -> Vec<u8> {
     let mut data = vec![];
     let picture = image::RgbImage::from_pixel(8, 6, image::Rgb([200, 80, 40]));
@@ -123,6 +130,11 @@ impl State {
             });
             inside = handle;
         }
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        let item = self.items.iter_mut().find(|i| i.name == name);
+        item.unwrap().gone = true;
     }
 
     pub fn rename(&mut self, handle: u32, name: &str) {
@@ -187,7 +199,10 @@ impl State {
         }
         let data = match what {
             WHO => {
-                let mut can = vec![WHO, STORES, STORE, LIST, ABOUT, PICTURE, SETTING, DETAIL];
+                let mut can = vec![
+                    WHO, STORES, STORE, LIST, ABOUT, PICTURE, SETTING, DETAIL, PART,
+                ];
+                can.extend(self.big.then_some(PART_OF_BIG));
                 if self.way != Way::Unknown {
                     can.push(DETAILS);
                 }
@@ -268,6 +283,20 @@ impl State {
             }
             DETAILS if self.is_closed(about[0]) => return Ok((0x200f, vec![])),
             DETAILS => return self.details(about),
+            PART | PART_OF_BIG => {
+                let (&[handle, low], rest) = about.split_first_chunk().unwrap();
+                let (high, many) = match rest {
+                    &[many] if what == PART => (0, many),
+                    &[high, many] if what == PART_OF_BIG => (high, many),
+                    other => panic!("nobody has to ask for {other:?}"),
+                };
+                if self.one(handle).gone {
+                    return Ok((0x2009, vec![]));
+                }
+                let at = u64::from(high) << 32 | u64::from(low);
+                let end = self.one(handle).size.min(at + u64::from(many));
+                (at..end).map(|i| inside(handle, i)).collect()
+            }
             PICTURE if self.one(about[0]).name.ends_with(".jpg") => picture(),
             PICTURE => return Ok((0x2010, vec![])),
             SETTING => {
@@ -293,6 +322,7 @@ impl Phone {
             stores: vec![INSIDE],
             way: Way::Good,
             bin: Bin::Good,
+            big: true,
             kind: 6,
             extension: "microsoft.com: 1.0; android.com: 1.0;",
             closed: None,
@@ -337,6 +367,10 @@ impl Phone {
             let all = p.items.iter().filter(there);
             all.map(|i| i.name.clone()).collect()
         })
+    }
+
+    pub fn size(&self, name: &str) -> u64 {
+        self.change(|p| p.items.iter().find(|i| i.name == name).unwrap().size)
     }
 
     pub fn handle(&self, name: &str) -> u32 {

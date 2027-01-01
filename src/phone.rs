@@ -669,6 +669,10 @@ impl Hands {
             self.desk.clone(),
             self.redraw.clone(),
         ));
+        pictures.spawn(pictures::serve_parts(
+            provider.clone(),
+            self.desk.parts.clone(),
+        ));
         let known = Arc::default();
         let gone = self.until_over(d, this);
         tokio::pin!(gone);
@@ -1314,6 +1318,10 @@ impl Info {
         self.blocks * 512
     }
 
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     pub fn date(&self) -> u32 {
         let seconds = |nanos: i64| (nanos / NANOS).max(0) as u64;
         let now = chrono::Utc::now().timestamp().max(0) as u64;
@@ -1712,6 +1720,211 @@ mod tests {
             let (middle, worst) = (times[times.len() / 2], times[times.len() - 1]);
             println!("middle {middle} us, worst {worst} us");
         });
+    }
+
+    /// What the phone that is plugged in has: REAL=iphone, or REAL=android.
+    fn real_phone() -> (Link, Phone) {
+        let link = Link::start(|| {});
+        let start = std::time::Instant::now();
+        let android = std::env::var("REAL").is_ok_and(|r| r == "android");
+        let mut ordered = false;
+        loop {
+            assert!(start.elapsed().as_secs() < 150, "{:?}", link.status().cable);
+            let all = link.status().phones.clone();
+            let this = all
+                .iter()
+                .find(|p| matches!(p.which, Which::Android(_)) == android);
+            if let Some(this) = this {
+                let shown = link.status().shown.as_ref() == Some(&this.which);
+                if !shown {
+                    link.choose(this.which.clone());
+                } else if link.status().cable == Cable::Ready && !ordered {
+                    ordered = true;
+                    link.order(Order::Scan);
+                }
+            }
+            if let Some(phone) = link.result() {
+                link.desk.parts.open(true);
+                return (link, phone);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Plays the heaviest videos, and says if they stop. In silence, or with PULSE_SINK where nobody hears it. With a
+    /// phone: REAL=iphone (or android) cargo test --release -- --ignored --nocapture real_player
+    #[test]
+    #[ignore]
+    fn real_player() {
+        use crate::{pictures::Wanted, player::Player, reader::Reader, sort::is_video, tree::ROOT};
+        use std::time::Instant;
+        let (link, phone) = real_phone();
+        let videos = phone.tree.biggest(ROOT, 2000).into_iter();
+        let videos = videos.filter_map(|id| Wanted::new(&phone.tree, id));
+        'videos: for w in videos.filter(|w| is_video(&w.path)).take(6) {
+            let (parts, file) = (link.desk.parts.clone(), w.clone());
+            let source =
+                |over| -> Box<dyn crate::film::Source> { Box::new(Reader::new(parts, file, over)) };
+            let player = Player::new(source, &w.path, 1600, false, || {});
+            let start = Instant::now();
+            while player.show().0.is_none() {
+                if player.show().1.failed || start.elapsed().as_secs() > 20 {
+                    println!("{} MB: not opened", w.size / 1_000_000);
+                    continue 'videos;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let first = start.elapsed().as_secs_f32();
+            let long = player.show().1.seconds;
+            let mut slow = 0f64;
+            // From the start, and then from the middle.
+            let mut rates = vec![];
+            for from in [0.0, long / 2.0] {
+                player.go(from);
+                player.toggle();
+                let (start, mut moved, mut shown) = (Instant::now(), None, 0);
+                while start.elapsed().as_secs_f32() < 4.0 {
+                    let (still, now) = player.show();
+                    shown += usize::from(still.is_some());
+                    if now.at > from {
+                        let (since, at) = *moved.get_or_insert((Instant::now(), now.at));
+                        slow = slow.max(since.elapsed().as_secs_f64() - (now.at - at));
+                    }
+                    if !now.playing {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+                let waited = moved.map(|m| (m.0 - start).as_secs_f32());
+                rates.push((shown as f32 / start.elapsed().as_secs_f32(), waited));
+                if player.show().1.playing {
+                    player.toggle();
+                }
+            }
+            println!(
+                "{} MB, {long:.0} s: seen in {first:.2} s, pictures a second and wait {rates:.2?}, behind {slow:.2} s",
+                w.size / 1_000_000
+            );
+        }
+        let memory = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        println!("{:?}", memory.lines().find(|l| l.starts_with("VmHWM")));
+    }
+
+    /// Opens photos and videos whole, and compares them with the small pictures that the phone has of them. It only says
+    /// numbers. With a phone: REAL=iphone (or android) cargo test --release -- --ignored --nocapture real_gallery
+    #[test]
+    #[ignore]
+    fn real_gallery() {
+        use crate::{
+            film::{Film, Piece, Still, photo},
+            pictures::Wanted,
+            reader::Reader,
+            sort::is_video,
+            tree::ROOT,
+        };
+        use eframe::egui::ColorImage;
+        use std::{collections::BTreeMap, time::Instant};
+        let (link, phone) = real_phone();
+        let (mut all, mut pending) = (BTreeMap::<String, Vec<Wanted>>::new(), vec![ROOT]);
+        while let Some(id) = pending.pop() {
+            pending.extend(&phone.tree[id].children);
+            let parent = &phone.tree[phone.tree[id].parent].name;
+            if let Some(w) = Wanted::new(&phone.tree, id).filter(|_| parent != crate::sort::LIVE) {
+                let end = w.path.rsplit('.').next().unwrap().to_lowercase();
+                all.entry(end).or_default().push(w);
+            }
+        }
+        // How different they are, from 0 to 255, in some points that are in the same place once it is turned.
+        let different = |big: &Still, small: &ColorImage| {
+            let [a, b, c, d] = big.turn;
+            let at = |image: &ColorImage, x: i32, y: i32| {
+                let [wide, tall] = image.resolution().map(|v| v as i32);
+                let (x, y) = ((x + 50) * wide / 100, (y + 50) * tall / 100);
+                let p = image.pixels()[(y * wide + x) as usize];
+                [p.r(), p.g(), p.b()]
+            };
+            let points = (-49..50).flat_map(|y| (-49..50).map(move |x| (x, y)));
+            let all = points.flat_map(|(x, y)| {
+                let (one, other) = (
+                    at(&big.image, a * x + b * y, c * x + d * y),
+                    at(small, x, y),
+                );
+                [0, 1, 2].map(|i| f32::from(one[i].abs_diff(other[i])))
+            });
+            all.sum::<f32>() / 99.0 / 99.0 / 3.0
+        };
+        let middle = |mut all: Vec<f32>| {
+            all.sort_by(f32::total_cmp);
+            let worst = all.last().copied().unwrap_or(-1.0);
+            (all.get(all.len() / 2).copied().unwrap_or(-1.0), worst)
+        };
+        for (end, files) in all {
+            let (mut first, mut far, mut speeds, mut none) = (vec![], vec![], vec![], 0);
+            let kind = Instant::now();
+            for i in 0..files.len().min(40) {
+                if kind.elapsed().as_secs() > 8 {
+                    break;
+                }
+                let w = &files[i * 7919 % files.len()];
+                link.desk.want(w.clone());
+                let small = loop {
+                    if let Some(found) = link.desk.found().into_iter().find(|f| f.0 == *w) {
+                        break found.1;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                let start = Instant::now();
+                let source = Reader::new(link.desk.parts.clone(), w.clone(), Arc::default());
+                if !is_video(&w.path) {
+                    let Some(still) = photo(Box::new(source), &w.path, 2560) else {
+                        none += 1;
+                        continue;
+                    };
+                    first.push(start.elapsed().as_secs_f32());
+                    far.extend(small.map(|small| different(&still, &small)));
+                    continue;
+                }
+                let Some(mut film) = Film::open(Box::new(source), &w.path, 1600, true) else {
+                    none += 1;
+                    continue;
+                };
+                // The small one can be of any moment: the nearest one.
+                let (mut took, mut last, mut best) = (None, 0.0, f32::MAX);
+                while last < 2.0
+                    && let Some(piece) = film.next(f64::MIN)
+                {
+                    match piece {
+                        Piece::Picture(still) => {
+                            last = still.at;
+                            took = took.or(Some(start.elapsed()));
+                            if let Some(small) = &small {
+                                best = best.min(different(&still, small));
+                            }
+                        }
+                        Piece::Sound { .. } => {}
+                        Piece::End => break,
+                    }
+                }
+                first.extend(took.map(|t| t.as_secs_f32()));
+                far.extend((best < f32::MAX).then_some(best));
+                if last > 1.0 {
+                    speeds.push(start.elapsed().as_secs_f32() / last as f32);
+                }
+            }
+            let (many, total) = (first.len(), files.len());
+            println!("{end}: {many} of {total}, {none} not opened");
+            println!(
+                "   seconds until it is seen, middle and worst: {:.2?}",
+                middle(first)
+            );
+            println!("   different from the small one: {:.1?}", middle(far));
+            if !speeds.is_empty() {
+                println!(
+                    "   seconds for each second of video: {:.2?}",
+                    middle(speeds)
+                );
+            }
+        }
     }
 
     /// With an iPhone: cargo test --release -- --ignored --nocapture real_iphone
