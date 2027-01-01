@@ -2,6 +2,8 @@
 
 See what fills your phone, as a grid of coloured squares. Works with iPhone and Android, on Windows and Linux. The data does not leave your computer, and nothing is deleted or changed, unless you ask it to delete something: then it asks you first.
 
+Download it: **https://kamus1.github.io/phonediskgrid/**
+
 ## Use
 
 Open the program and plug the phone in. It scans by itself.
@@ -48,6 +50,6 @@ The page to download it is the folder `site`: open `site/index.html` to see it. 
 
 The code is under the [MIT licence](LICENSE).
 
-The photos and the videos are understood by [FFmpeg](https://ffmpeg.org/), under the LGPL 2.1: `film/ffmpeg.sh` has its version and how it is built.
+The photos and the videos are understood by [FFmpeg](https://ffmpeg.org/), under the LGPL 2.1: `film/ffmpeg.sh` has its version and how it is built, and its source is next to the files of each version.
 
 The font of the program is [Inter](https://rsms.me/inter/), under the licence in `assets/Inter-LICENSE.txt`. The one of the page is [Rubik](https://github.com/googlefonts/rubik), under the one in `site/rubik-license.txt`.

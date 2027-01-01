@@ -98,11 +98,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: "{linux,windows}"
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" PhoneDiskGrid-* --title "$GITHUB_REF_NAME" --notes "See the README for how to open it on each system."
+      # Its licence asks for its source next to the program that has it inside.
+      - name: The source of FFmpeg
+        run: |
+          eval "$(grep -E '^(version|sum)=' film/ffmpeg.sh)"
+          curl -fsSLO "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
+          echo "$sum  ffmpeg-$version.tar.xz" | sha256sum -c -
+          echo "How to open it on each system: https://kamus1.github.io/phonediskgrid/" > notes.md
+          echo >> notes.md
+          echo "It has FFmpeg $version inside, under the LGPL 2.1. Its source is here too, and \`film/ffmpeg.sh\` says how it is built." >> notes.md
+      - run: gh release create "$GITHUB_REF_NAME" PhoneDiskGrid-* ffmpeg-*.tar.xz --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
