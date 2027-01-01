@@ -35,7 +35,10 @@ p{text-wrap:pretty}
 .hero .wrap{min-height:min(980px,100svh);display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:clamp(20px,4vw,70px)}
 header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;padding-block:26px;font-weight:600;position:relative;z-index:1}
 .brand{display:flex;align-items:center;gap:11px;font-size:19px}
-header a{font-size:17px;min-height:44px;display:flex;align-items:center}
+nav{display:flex;gap:28px}
+nav a,nav button{font:600 17px Rubik,system-ui,sans-serif;color:inherit;min-height:44px;display:flex;align-items:center}
+nav button{background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+nav button[hidden]{display:none}
 .words{align-self:center;padding-bottom:clamp(40px,11vh,130px)}
 .words p{font-size:clamp(20px,1.8vw,26px);line-height:1.35;max-width:22em;margin-top:30px}
 .gets{display:flex;flex-wrap:wrap;align-items:center;gap:18px 28px;margin-top:38px}
@@ -47,6 +50,8 @@ header a{font-size:17px;min-height:44px;display:flex;align-items:center}
 .screen{height:100%;border-radius:48px;background:#17181a;display:flex;flex-direction:column}
 .top{flex:none;display:flex;justify-content:space-between;align-items:center;padding:20px 24px 12px;color:#fff;font-size:17px}
 .top b{font-size:29px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.top span{white-space:nowrap}
+.top i{font-style:normal}
 .top button{font:600 15px Rubik,system-ui,sans-serif;color:#fff;background:#ffffff24;border:0;border-radius:11px;min-height:40px;padding:0 14px;cursor:pointer}
 .top button[hidden]{display:block;visibility:hidden}
 .grid{position:relative;flex:1;margin:0 9px 26px 17px}
@@ -103,20 +108,25 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
   tbody th,tbody td{width:auto!important;border:0;padding:3px 0}tbody th{font-size:20px}
   td::before{content:attr(data-of) ": ";font-weight:600;color:var(--ink)}
 }
+@media(max-width:420px){
+  .brand{gap:8px;font-size:17px}.brand img{width:32px;height:32px}
+  nav{gap:16px}nav a,nav button{font-size:16px}
+  .top{padding-inline:16px}.top b{font-size:25px}.top button{padding:0 10px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <section class="hero"><div class="wrap">
-  <header><div class="brand"><img src="icon.svg" alt="" width="38" height="38">PhoneDiskGrid</div><a href="https://github.com/kamus1/phonediskgrid">GitHub</a></header>
+  <header><div class="brand"><img src="icon.svg" alt="" width="38" height="38">PhoneDiskGrid</div><nav><button id="language" lang="es" hidden>Español</button><a href="https://github.com/kamus1/phonediskgrid">GitHub</a></nav></header>
   <div class="words">
-    <h1>See what fills your phone</h1>
-    <p>Every app, photo and video is a square. The big ones are taking your space.</p>
+    <h1 data-es="Mira qué llena tu teléfono">See what fills your phone</h1>
+    <p data-es="Cada app, foto y video es un cuadro. Los grandes son los que ocupan tu espacio.">Every app, photo and video is a square. The big ones are taking your space.</p>
     <div class="gets" id="gets">
-      <a class="key" id="main" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-windows.exe">Download for Windows</a>
-      <a id="other" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-linux.tar.gz">Download for Linux</a>
+      <a class="key" id="main" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-windows.exe" data-es="Descargar para Windows">Download for Windows</a>
+      <a id="other" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-linux.tar.gz" data-es="Descargar para Linux">Download for Linux</a>
     </div>
-    <p class="note" id="note">Free. For iPhone and Android.</p>
+    <p class="note" id="note" data-es="Gratis. Para iPhone y Android.">Free. For iPhone and Android.</p>
   </div>
   <div class="stage">
     <div class="phone" id="full"></div>
@@ -125,65 +135,65 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
 
 <main>
   <section class="show center wrap">
-    <h2>The whole phone in one window</h2>
-    <img src="grid.webp" width="2360" height="1480" alt="The window of the program, with apps, photos, videos and the system of an iPhone as coloured squares">
-    <p class="small">All the phones on this page are made up.</p>
+    <h2 data-es="Todo el teléfono en una ventana">The whole phone in one window</h2>
+    <img src="grid.webp" width="2360" height="1480" loading="lazy" alt="The window of the program, with apps, photos, videos and the system of an iPhone as coloured squares" data-alt="La ventana del programa, con las apps, las fotos, los videos y el sistema de un iPhone como cuadros de colores">
+    <p class="small" data-es="Los teléfonos de esta página son inventados.">All the phones on this page are made up.</p>
   </section>
 
   <section class="show pair wrap">
-    <div><h2>Which video is IMG_1843?</h2><p>Open it and play it.</p></div>
-    <img src="gallery.webp" width="1560" height="1190" loading="lazy" alt="The gallery plays the biggest video, with the other photos and videos in a row below it">
+    <div><h2 data-es="¿Qué video es IMG_1843?">Which video is IMG_1843?</h2><p data-es="Ábrelo y reprodúcelo.">Open it and play it.</p></div>
+    <img src="gallery.webp" width="1560" height="1190" loading="lazy" alt="The gallery plays the biggest video, with the other photos and videos in a row below it" data-alt="La galería reproduce el video más grande, con las otras fotos y videos en una fila abajo">
   </section>
 
   <section class="show pair turn wrap">
-    <div><h2>Delete it right there</h2><p>It asks first. Then it is gone for good.</p></div>
-    <img src="question.webp" width="1040" height="960" loading="lazy" alt="The question before deleting a video: its picture, its size, and the buttons Cancel and Delete">
+    <div><h2 data-es="Elimínalo ahí mismo">Delete it right there</h2><p data-es="Pregunta antes. Después no se puede recuperar.">It asks first. Then it is gone for good.</p></div>
+    <img src="question.webp" width="1040" height="960" loading="lazy" alt="The question before deleting a video: its picture, its size, and the buttons Cancel and Delete" data-alt="La pregunta antes de eliminar un video: su imagen, su tamaño y los botones Cancelar y Eliminar">
   </section>
 
   <section class="show pair wrap">
-    <div><h2>Or see it as a list</h2><p>By size, or by date.</p></div>
-    <img src="list.webp" width="1660" height="880" loading="lazy" alt="The same phone as a list, with columns for size, share, items and date">
+    <div><h2 data-es="O míralo como una lista">Or see it as a list</h2><p data-es="Por tamaño o por fecha.">By size, or by date.</p></div>
+    <img src="list.webp" width="1660" height="880" loading="lazy" alt="The same phone as a list, with columns for size, share, items and date" data-alt="El mismo teléfono como lista, con columnas de tamaño, parte, elementos y fecha">
   </section>
 
   <section class="dark"><div class="wrap">
-    <h2>Nothing leaves your computer</h2>
-    <p>There is nothing to install on the phone, and the program only reads it until you ask it to delete something.</p>
+    <h2 data-es="Nada sale de tu PC">Nothing leaves your computer</h2>
+    <p data-es="No hay que instalar nada en el teléfono, y el programa solo lo lee hasta que le pidas eliminar algo.">There is nothing to install on the phone, and the program only reads it until you ask it to delete something.</p>
   </div></section>
 
   <section class="show wrap" id="start">
-    <h2>Download, open, plug in</h2>
+    <h2 data-es="Descarga, abre, conecta">Download, open, plug in</h2>
     <div class="steps">
       <div><h3>Windows</h3><ol>
-        <li>Only for an iPhone: install <a href="https://apps.microsoft.com/detail/9np83lwlpz9k">Apple Devices</a>.</li>
-        <li>Download PhoneDiskGrid and open it.</li>
-        <li>If Windows warns you: <b>More info</b>, then <b>Run anyway</b>.</li>
-        <li>Plug the phone in and unlock it.</li>
-        <li>iPhone: tap <b>Trust</b>. Android: tap the USB notification, then <b>File transfer</b>.</li>
+        <li data-es="Solo para un iPhone: instala <a href='https://apps.microsoft.com/detail/9np83lwlpz9k'>Dispositivos Apple</a>.">Only for an iPhone: install <a href="https://apps.microsoft.com/detail/9np83lwlpz9k">Apple Devices</a>.</li>
+        <li data-es="Descarga PhoneDiskGrid y ábrelo.">Download PhoneDiskGrid and open it.</li>
+        <li data-es="Si Windows te advierte: <b>Más información</b> y luego <b>Ejecutar de todas formas</b>.">If Windows warns you: <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li data-es="Conecta el teléfono y desbloquéalo.">Plug the phone in and unlock it.</li>
+        <li data-es="iPhone: toca <b>Confiar</b>. Android: toca la notificación de USB y luego <b>Transferencia de archivos</b>.">iPhone: tap <b>Trust</b>. Android: tap the USB notification, then <b>File transfer</b>.</li>
       </ol></div>
       <div><h3>Linux</h3><ol>
-        <li>Only for an iPhone: install <b>usbmuxd</b>.</li>
-        <li>Download PhoneDiskGrid, unpack it and open it.</li>
-        <li>Plug the phone in and unlock it.</li>
-        <li>iPhone: tap <b>Trust</b>. Android: tap the USB notification, then <b>File transfer</b>.</li>
+        <li data-es="Solo para un iPhone: instala <b>usbmuxd</b>.">Only for an iPhone: install <b>usbmuxd</b>.</li>
+        <li data-es="Descarga PhoneDiskGrid, descomprímelo y ábrelo.">Download PhoneDiskGrid, unpack it and open it.</li>
+        <li data-es="Conecta el teléfono y desbloquéalo.">Plug the phone in and unlock it.</li>
+        <li data-es="iPhone: toca <b>Confiar</b>. Android: toca la notificación de USB y luego <b>Transferencia de archivos</b>.">iPhone: tap <b>Trust</b>. Android: tap the USB notification, then <b>File transfer</b>.</li>
       </ol></div>
     </div>
     <table>
-      <thead><tr><th>What it can see</th><th>iPhone</th><th>Android</th></tr></thead>
+      <thead><tr><th data-es="Qué puede ver">What it can see</th><th>iPhone</th><th>Android</th></tr></thead>
       <tbody>
-        <tr><th>Photos and videos</th><td data-of="iPhone">One by one</td><td data-of="Android">One by one</td></tr>
-        <tr><th>Apps</th><td data-of="iPhone">The size of each one and of its data</td><td data-of="Android">Only the files outside of their private folder</td></tr>
-        <tr><th>System</th><td data-of="iPhone">Grey, or every file with Apple’s report</td><td data-of="Android">Grey, together with the apps</td></tr>
-        <tr><th>What it can delete</th><td data-of="iPhone">Apps, photos and videos</td><td data-of="Android">Any file that it sees</td></tr>
+        <tr><th data-es="Fotos y videos">Photos and videos</th><td data-of="iPhone" data-es="Una por una">One by one</td><td data-of="Android" data-es="Una por una">One by one</td></tr>
+        <tr><th>Apps</th><td data-of="iPhone" data-es="El tamaño de cada una y de sus datos">The size of each one and of its data</td><td data-of="Android" data-es="Solo los archivos fuera de su carpeta privada">Only the files outside of their private folder</td></tr>
+        <tr><th data-es="Sistema">System</th><td data-of="iPhone" data-es="En gris, o cada archivo con el informe de Apple">Grey, or every file with Apple’s report</td><td data-of="Android" data-es="En gris, junto con las apps">Grey, together with the apps</td></tr>
+        <tr><th data-es="Qué puede eliminar">What it can delete</th><td data-of="iPhone" data-es="Apps, fotos y videos">Apps, photos and videos</td><td data-of="Android" data-es="Cualquier archivo que vea">Any file that it sees</td></tr>
       </tbody>
     </table>
   </section>
 </main>
 
 <section class="last"><div class="wrap">
-  <div class="words"><h2>Room for the next photo</h2><div class="gets"><a class="key" id="again" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-windows.exe">Download for Windows</a></div></div>
+  <div class="words"><h2 data-es="Espacio para la próxima foto">Room for the next photo</h2><div class="gets"><a class="key" id="again" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-windows.exe" data-es="Descargar para Windows">Download for Windows</a></div></div>
   <div class="stage"><div class="phone" id="roomy"></div></div>
 </div></section>
-<footer><div class="wrap"><span>PhoneDiskGrid</span><a href="https://github.com/kamus1/phonediskgrid">Source code</a><span>Not made by Apple, nor by Google.</span></div></footer>
+<footer><div class="wrap"><span>PhoneDiskGrid</span><a href="https://github.com/kamus1/phonediskgrid" data-es="Código fuente">Source code</a><span data-es="No es de Apple ni de Google.">Not made by Apple, nor by Google.</span></div></footer>
 
 <script>
 {
@@ -193,15 +203,54 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
   const agent = navigator.userAgent, mac = /Macintosh/.test(agent);
   if (/Android|iPhone|iPad/.test(agent) || (mac && navigator.maxTouchPoints > 1)) {
     $("note").textContent = "It runs on a computer with Windows or Linux: open this page there.";
+    $("note").dataset.es = "Funciona en un PC con Windows o Linux: abre esta página ahí.";
   } else if (mac) {
     $("note").textContent = "It is only for Windows and Linux.";
+    $("note").dataset.es = "Es solo para Windows y Linux.";
   } else if (/Linux|X11/.test(agent)) {
     const [a, b] = [$("main"), $("other")];
     [a.href, b.href] = [b.href, a.href];
     [a.textContent, b.textContent] = [b.textContent, a.textContent];
+    [a.dataset.es, b.dataset.es] = [b.dataset.es, a.dataset.es];
   }
   $("again").href = $("main").href;
   $("again").textContent = $("main").textContent;
+  $("again").dataset.es = $("main").dataset.es;
+
+  // The page is written in English, and each text has its Spanish beside it.
+  const ES = {
+    System: "Sistema", Game: "Juego", Photos: "Fotos", "Other videos": "Otros videos", "Concert.mov": "Fiesta.mov",
+    "Beach.mov": "Playa.mov", "Birthday.mov": "Cumpleaños.mov", "Trip.mov": "Viaje.mov", "Snow.mov": "Nieve.mov",
+    free: "libres", "Put back": "Devolver", "A made-up phone": "Un teléfono inventado",
+  };
+  const phones = [];
+  let spanish = false;
+  const t = text => spanish && ES[text] || text, gb = text => (spanish ? text.replace(".", ",") : text) + " GB";
+  function speak(now) {
+    spanish = now;
+    document.documentElement.lang = now ? "es" : "en";
+    for (const el of document.querySelectorAll("[data-es]")) {
+      el.dataset.en ??= el.innerHTML;
+      el.innerHTML = now ? el.dataset.es : el.dataset.en;
+    }
+    for (const img of document.querySelectorAll("[data-alt]")) {
+      img.dataset.en ??= img.alt;
+      img.alt = now ? img.dataset.alt : img.dataset.en;
+      img.src = img.getAttribute("src").replace(/(-es)?\.webp$/, now ? "-es.webp" : ".webp");
+    }
+    $("language").textContent = now ? "English" : "Español";
+    $("language").lang = now ? "en" : "es";
+    for (const rename of phones) rename();
+  }
+  // Where nothing can be kept, it only lasts until the page is closed.
+  let chosen = null;
+  try { chosen = localStorage.getItem("language"); } catch {}
+  $("language").hidden = false;
+  $("language").onclick = () => {
+    speak(!spanish);
+    try { localStorage.setItem("language", spanish ? "es" : "en"); } catch {}
+  };
+  speak(chosen ? chosen === "es" : /^es\b/i.test(navigator.language));
 
   const TOTAL = 128, HIGH = 22, GAP = 4;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -244,7 +293,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
 
   // A phone with squares that can be pressed. What has no colour cannot be deleted.
   function makePhone(el, files, turn) {
-    el.innerHTML = '<div class="screen"><div class="top"><span><b></b> free</span><button hidden>Put back</button></div><div class="grid" role="group" aria-label="A made-up phone"></div></div>';
+    el.innerHTML = '<div class="screen"><div class="top"><span><b></b> <i></i></span><button hidden></button></div><div class="grid" role="group"></div></div>';
     const grid = el.querySelector(".grid"), free = el.querySelector("b"), back = el.querySelector(".top button");
     const tilt = {x: new Spring(turn[0], 90, 15), y: new Spring(turn[1], 90, 15)}, number = new Spring(0, 120, 20);
     let running = false, seen = true, last = 0, ready = false;
@@ -256,9 +305,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
       // The side gets darker towards the bottom.
       it.sides = Array.from({length: 12}, (_, i) => mix(top, 0, .3 + i / 11 * .22));
       it.face = at.appendChild(document.createElement("span"));
-      it.face.append(name, document.createElement("small"));
-      it.face.lastChild.textContent = size + " GB";
-      at.setAttribute("aria-label", color ? `Delete ${name}, ${size} GB` : `${name}, ${size} GB, cannot be deleted`);
+      it.face.append("", document.createElement("small"));
       if (!color) at.setAttribute("aria-disabled", "true");
       for (const k of ["x", "y", "w", "h"]) it[k] = new Spring(0);
       it.z = new Spring(still.matches ? 1 : 0, 320, 17);
@@ -275,6 +322,22 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
       grid.append(at);
       return it;
     }).sort((a, b) => b.size - a.size);
+
+    function rename() {
+      el.querySelector(".top i").textContent = t("free");
+      back.textContent = t("Put back");
+      grid.setAttribute("aria-label", t("A made-up phone"));
+      for (const it of all) {
+        const name = t(it.name), size = gb(String(it.size));
+        it.face.firstChild.data = name;
+        it.face.lastChild.textContent = size;
+        it.at.setAttribute("aria-label", it.color ? `${spanish ? "Eliminar" : "Delete"} ${name}, ${size}`
+          : `${name}, ${size}, ${spanish ? "no se puede eliminar" : "cannot be deleted"}`);
+      }
+      if (ready) place();
+    }
+    phones.push(rename);
+    rename();
 
     // The ones around it move away, and come back.
     function push(from, force) {
@@ -301,7 +364,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
           [it.x.to, it.y.to, it.w.to, it.h.to] = [x + GAP / 2, y + GAP / 2, bw - GAP, bh - GAP];
           it.z.to = 1;
           // Words only where they fit.
-          const long = Math.max(...it.name.split(" ").map(p => p.length)) * 9 + 20, big = bw > 150 && bh > 90;
+          const long = Math.max(...t(it.name).split(" ").map(p => p.length)) * 9 + 20, big = bw > 150 && bh > 90;
           it.face.className = big ? "big" : bw > long && bh > 46 ? "" : "bare";
         } else {
           [it.x.to, it.y.to] = [it.x.at + it.w.at / 2, it.y.at + it.h.at / 2];
@@ -330,7 +393,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;padding-block:34px}
       const down = [-cos(b) * sin(c), cos(c) * cos(a) - sin(a) * sin(b) * sin(c)];
       const up = [sin(b), -sin(a) * cos(b)], size = right[0] * down[1] - down[0] * right[1];
       const upX = (up[0] * down[1] - down[0] * up[1]) / size, upY = (right[0] * up[1] - up[0] * right[1]) / size;
-      free.textContent = number.at.toFixed(1) + " GB";
+      free.textContent = gb(number.at.toFixed(1));
       for (const it of all) {
         const s = it.at.style, w = Math.max(0, it.w.at), h = Math.max(0, it.h.at), z = Math.max(0, it.z.at) * HIGH;
         s.visibility = w < 3 || h < 3 ? "hidden" : "";

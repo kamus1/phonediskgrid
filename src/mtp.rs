@@ -8,6 +8,7 @@ use crate::camera::{
     ABOUT, Ask, DELETE, FOLDER, LIST, LONG, OK, SHORT, STORES, TOP, Thing as Info, WHO, saved,
     words,
 };
+use crate::words::say;
 
 const STORE: u16 = 0x1005;
 const PICTURE: u16 = 0x100a;
@@ -510,7 +511,10 @@ impl<A: Ask> Files<A> {
         let answer = self.phone.ask(DELETE, &[thing.handle, 0], LONG)?.0;
         self.forget();
         if answer != OK {
-            return Ok(Err(format!("the phone does not allow it, {answer:#x}")));
+            return Ok(Err(say(
+                "the phone does not allow it, {}",
+                &[&format!("{answer:#x}")],
+            )));
         }
         // What counts is if it is still there. It can take a moment to go away.
         for _ in 0..8 {

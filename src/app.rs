@@ -16,6 +16,7 @@ use crate::{
     tree::{Kind, Source, count_text, example, size_text},
     viewer::Viewer,
     widgets::{self, button, describe, menu_row, progress},
+    words::{self, months, say, t},
 };
 
 const APPLE_DEVICES: &str = "https://apps.microsoft.com/detail/9np83lwlpz9k";
@@ -160,7 +161,7 @@ impl App {
                 self.choosing = Some(receive);
                 let ctx = ctx.clone();
                 let choose = move || {
-                    let dialog = rfd::FileDialog::new().set_title("Open Apple's full report");
+                    let dialog = rfd::FileDialog::new().set_title(t("Open Apple's full report"));
                     let _ = send.send(dialog.pick_file());
                     ctx.request_repaint();
                 };
@@ -186,7 +187,7 @@ impl App {
                     ui.label(RichText::new("PhoneDiskGrid").font(strong(20.0)));
                 }
                 Some(v) => {
-                    let name = RichText::new(&v.phone.name).font(strong(20.0));
+                    let name = RichText::new(t(&v.phone.name)).font(strong(20.0));
                     ui.label(name).on_hover_text(&v.phone.about);
                 }
             }
@@ -196,7 +197,7 @@ impl App {
                     .gap(6.0)
                     .align(egui::RectAlign::BOTTOM_END);
                 panel.show(|ui| ask = settings(ui, now, p));
-                r.on_hover_text("Settings");
+                r.on_hover_text(t("Settings"));
                 widgets::theme_button(ui, p);
                 if self.viewer.is_none() {
                     return;
@@ -230,7 +231,7 @@ impl App {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.set_width(300.0);
         for found in now.reports.iter().take(5) {
-            let name = found.date.format("%-d %b %Y, %H:%M").to_string();
+            let name = months(&found.date.format("%-d %b %Y, %H:%M").to_string());
             if menu_row(ui, &name, &size_text(found.size), p).clicked() {
                 ask = Some(Ask::Report(found.clone()));
             }
@@ -252,13 +253,13 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let room = ui.available_width() - 34.0;
-                    let words = RichText::new(words).font(text(13.5));
+                    let words = RichText::new(t(words)).font(text(13.5));
                     ui.add_sized(
                         vec2(room, 0.0),
                         egui::Label::new(words).wrap().halign(Align::LEFT),
                     );
                     let (rect, r) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                    describe(&r, Role::Button, "Close");
+                    describe(&r, Role::Button, t("Close"));
                     let c = rect.center();
                     for d in [vec2(4.5, 4.5), vec2(4.5, -4.5)] {
                         let line = Stroke::new(1.6, if r.hovered() { p.ink } else { p.muted });
@@ -294,7 +295,7 @@ impl App {
                 }
                 None => state(&now.cable),
             };
-            ui.label(RichText::new(title).font(strong(22.0)));
+            ui.label(RichText::new(t(title)).font(strong(22.0)));
             if !words.is_empty() {
                 ui.label(RichText::new(words).font(text(15.0)).color(p.muted));
             }
@@ -342,9 +343,9 @@ impl App {
         let shown = window.show(ctx, |ui| {
             ui.set_width(470.0);
             ui.spacing_mut().item_spacing.y = 10.0;
-            ui.label(RichText::new("Full report").font(strong(18.0)));
+            ui.label(RichText::new(t("Full report")).font(strong(18.0)));
             let words = "Apple makes it on the iPhone. It takes 20 minutes and 2 GB.";
-            ui.label(RichText::new(words).font(text(13.5)).color(p.muted));
+            ui.label(RichText::new(t(words)).font(text(13.5)).color(p.muted));
             ui.add_space(4.0);
             for (i, step) in [
                 "In Safari, sign in at developer.apple.com/feedback-assistant/profiles-and-logs",
@@ -364,7 +365,7 @@ impl App {
                     let middle = egui::Align2::CENTER_CENTER;
                     let number = (i + 1).to_string();
                     ui.painter().text(dot.center(), middle, number, strong(12.0), p.ink);
-                    ui.add(egui::Label::new(RichText::new(step).font(text(13.5))).wrap());
+                    ui.add(egui::Label::new(RichText::new(t(step)).font(text(13.5))).wrap());
                 });
             }
             ui.add_space(6.0);
@@ -468,15 +469,19 @@ fn above_the_bar(window: Rect, screen: Vec2) -> Option<Rect> {
 fn settings(ui: &mut Ui, now: &Now, p: &Palette) -> Option<Ask> {
     ui.spacing_mut().item_spacing.y = 2.0;
     ui.set_width(300.0);
-    let muted = |words: &str| RichText::new(words).font(text(12.5)).color(p.muted);
-    let inside = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6));
-    inside.show(ui, |ui| {
-        ui.label(muted(if now.phones.is_empty() {
+    let muted = |words: &str| RichText::new(t(words)).font(text(12.5)).color(p.muted);
+    let title = |ui: &mut Ui, words: &str| {
+        let inside = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6));
+        inside.show(ui, |ui| ui.label(muted(words)));
+    };
+    title(
+        ui,
+        if now.phones.is_empty() {
             "No phone is plugged in"
         } else {
             "Phone"
-        }))
-    });
+        },
+    );
     let mut ask = None;
     for phone in &now.phones {
         let on = now.shown.as_ref() == Some(&phone.which);
@@ -484,8 +489,16 @@ fn settings(ui: &mut Ui, now: &Now, p: &Palette) -> Option<Ask> {
             Which::Iphone(_) => "iPhone",
             Which::Android(_) => "Android",
         };
-        if widgets::choice(ui, &phone.name, note, on, now.free, p).clicked() {
+        if widgets::choice(ui, t(&phone.name), note, on, now.free, p).clicked() {
             ask = Some(Ask::Phone(phone.which.clone()));
+        }
+    }
+    ui.add_space(6.0);
+    title(ui, "Language");
+    for (name, spanish) in [("English", false), ("Español", true)] {
+        let on = words::in_spanish() == spanish;
+        if widgets::choice(ui, name, "", on, true, p).clicked() {
+            words::choose(spanish);
         }
     }
     ask
@@ -515,9 +528,10 @@ fn state(cable: &Cable) -> (&'static str, String) {
         Cable::Ready => ("The phone is ready", ""),
         Cable::Failed(e) => return ("Could not connect to the phone", e.clone()),
     };
-    let mut words = words.to_owned();
+    let mut words = t(words).to_owned();
     if mtp::AVAILABLE && matches!(cable, Cable::NoService | Cable::Unplugged) {
-        words += "\nOn Android, choose \"File transfer\" too.";
+        words += "\n";
+        words += t("On Android, choose \"File transfer\" too.");
     }
     (title, words)
 }
@@ -527,14 +541,17 @@ fn told(job: &Job) -> (String, Option<f32>) {
     let part = |done: u64, total: u64| (total > 0).then_some(done as f32 / total as f32);
     match *job {
         Job::Looking => (String::new(), None),
-        Job::Deleting(ref name) => (format!("Deleting {name}"), None),
+        Job::Deleting(ref name) => (say("Deleting {}", &[name]), None),
         Job::Apps => (String::new(), None),
         Job::Files { files, bytes } => {
-            let words = format!("{} files · {}", count_text(files as u32), size_text(bytes));
+            let words = say(
+                "{} files · {}",
+                &[&count_text(files as u32), &size_text(bytes)],
+            );
             (words, None)
         }
         Job::Copying { done, total } => (
-            format!("{} of {}", size_text(done), size_text(total)),
+            say("{} of {}", &[&size_text(done), &size_text(total)]),
             part(done, total).map(|x| x * 0.5),
         ),
         Job::Reading { done, total } => (String::new(), part(done, total).map(|x| 0.5 + x * 0.5)),
@@ -595,7 +612,7 @@ fn drop_here(ctx: &Context, p: &Palette) {
     painter.text(
         all.center(),
         middle,
-        "Drop the report here",
+        t("Drop the report here"),
         strong(22.0),
         p.ink,
     );

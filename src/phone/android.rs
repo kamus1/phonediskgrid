@@ -15,13 +15,16 @@ use tokio::{
     time::sleep,
 };
 
-use super::{Cable, Doomed, Hands, Installed, Job, LOOK_EVERY, Order, What, Which, lock};
+use super::{
+    Cable, Doomed, Hands, Installed, Job, LOOK_EVERY, Order, What, Which, lock, not_deleted,
+};
 use crate::{
     android::{NOT_NOW, scan},
     camera::Ask,
     mtp::{Files, Place},
     pictures::decode,
     reader::{PART, Part},
+    words::{say, t},
 };
 
 /// Telling each file would take longer than reading it.
@@ -320,8 +323,11 @@ impl Hands {
         self.done_with(
             this,
             Err(match now {
-                Ok(true) => format!("Could not read the phone. Unlock it and try again. ({e})"),
-                Ok(false) => format!("Could not read the phone: {NOT_NOW}."),
+                Ok(true) => say(
+                    "Could not read the phone. Unlock it and try again. ({})",
+                    &[t(&e)],
+                ),
+                Ok(false) => say("Could not read the phone: {}.", &[t(NOT_NOW)]),
                 Err(_) => UNPLUGGED.into(),
             }),
         );
@@ -336,8 +342,9 @@ impl Hands {
         let file = match &doomed.what {
             What::File(file) if doomed.udid == phone.udid => file.clone(),
             _ => {
-                self.done(Err(format!(
-                    "{name} was not deleted: this is not the phone that was read."
+                self.done(Err(not_deleted(
+                    name,
+                    "this is not the phone that was read",
                 )));
                 return true;
             }
@@ -355,10 +362,11 @@ impl Hands {
                 s.error = None;
                 s.deleted = Some(doomed);
             }),
-            Ok(Err(why)) => self.done(Err(format!("{name} was not deleted: {why}."))),
+            Ok(Err(why)) => self.done(Err(not_deleted(name, &why))),
             Err(e) => {
-                self.done(Err(format!(
-                    "The phone did not say if {name} was deleted. Scan again. ({e})"
+                self.done(Err(say(
+                    "The phone did not say if {} was deleted. Scan again. ({})",
+                    &[name, t(&e)],
                 )));
                 return false;
             }

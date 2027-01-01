@@ -29,6 +29,8 @@ Next to the grid there is a list, with folders that open in place and columns to
 
 Click a file, or go into a block, to see its path on the phone, copy it, and read where on the phone it can be deleted. Of a photo or a video it also shows its picture, while the phone is plugged in, and with a click on it the gallery opens: there they are seen big, one at a time, and the videos are played. The right button of the mouse has more options, like deleting an app of an iPhone or, on Windows and Linux, a photo or a video of an iPhone, or any file of an Android.
 
+The window and the page are in English and in Spanish. They start in the language of the system, and it can be changed in the menu of the three lines.
+
 ## Work on it
 
 It is written in Rust, and [egui](https://github.com/emilk/egui) draws the window.
@@ -38,6 +40,8 @@ It is written in Rust, and [egui](https://github.com/emilk/egui) draws the windo
     cargo test
 
 With an iPhone plugged in, `cargo test -- --ignored --nocapture real_iphone` scans it and prints what it finds. `real_pictures`, instead, brings the picture of each photo and video, `real_gallery` opens them whole and `real_player` plays the heaviest videos (with `REAL=iphone` or `REAL=android`), and `real_android` reads an Android phone in the two ways that it knows and prints how long each one takes. With `SHOTS=<folder>`, `cargo test` also saves pictures of the window.
+
+The texts are in English in the code, and `src/words.rs` has the Spanish of each one: a test fails if one is missing.
 
 The `Build` action makes the files for the three systems: by hand from GitHub, or with a tag like `v0.1.0`, which also publishes them.
 

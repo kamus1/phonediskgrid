@@ -11,6 +11,7 @@ use crate::{
     colors::Colors,
     sort::{Details, Sorter},
     tree::{Phone, Source},
+    words::say,
 };
 
 const DAMAGED: &str = "The file is cut short or damaged: copy it again.";
@@ -186,12 +187,14 @@ impl Reader {
     pub fn finish(self, mut about: Details) -> Result<Phone, String> {
         let t = self.totals;
         if t.listings == 0 {
-            let mut text =
-                "There is no report from Apple here. Its file name starts with \"FilesystemMeta\"."
-                    .to_owned();
+            let mut text = say(
+                "There is no report from Apple here. Its file name starts with \"FilesystemMeta\".",
+                &[],
+            );
             if !t.ignored.is_empty() {
                 let some: Vec<_> = t.ignored.iter().take(3).map(String::as_str).collect();
-                text += &format!(" This is: {}", some.join(", "));
+                text += " ";
+                text += &say("This is: {}", &[&some.join(", ")]);
             }
             return Err(text);
         }
@@ -223,7 +226,12 @@ pub fn open(path: &Path, count: &AtomicU64) -> Result<Phone, String> {
     let mut reader = Reader::new(HashMap::new(), Colors::new());
     let mut pending = vec![path.to_owned()];
     while let Some(path) = pending.pop() {
-        let failed = |e: std::io::Error| format!("{} could not be read: {e}", path.display());
+        let failed = |e: std::io::Error| {
+            say(
+                "{} could not be read: {}",
+                &[&path.display().to_string(), &e.to_string()],
+            )
+        };
         if path.is_dir() {
             for file in path.read_dir().map_err(failed)? {
                 pending.push(file.map_err(failed)?.path());

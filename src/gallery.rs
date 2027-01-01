@@ -25,6 +25,7 @@ use crate::{
     theme::{Palette, strong, text},
     tree::{Id, Tree, date_text, short, size_text},
     widgets::{self, describe, elided},
+    words::{say, t},
 };
 
 /// The longest side that is worth having of a photo, and of a video.
@@ -281,7 +282,7 @@ impl Gallery {
         if self.find(tree, here, chosen, time).is_none() {
             let middle = egui::Align2::CENTER_CENTER;
             let area = ui.available_rect_before_wrap();
-            let words = "No photos or videos";
+            let words = t("No photos or videos");
             ui.painter()
                 .text(area.center(), middle, words, text(14.0), p.muted);
             return (None, None);
@@ -345,7 +346,7 @@ impl Gallery {
         ui.allocate_ui_with_layout(size, row, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let room = (ui.available_width() - 440.0).max(60.0);
-            let name = elided(ui.painter(), short(n), strong(13.5), room);
+            let name = elided(ui.painter(), &tree.name(id), strong(13.5), room);
             ui.add(egui::Label::new(name).selectable(false));
             ui.label(RichText::new(size_text(n.size)).font(text(13.0)));
             if n.modified > 0 {
@@ -364,16 +365,16 @@ impl Gallery {
                     None => {}
                     Some(why) => {
                         let (rect, r) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                        describe(&r, Role::Label, "Delete, not available");
+                        describe(&r, Role::Label, t("Delete, not available"));
                         let grey = p.muted.gamma_multiply(0.6);
                         Mark::Bin.draw(ui.painter(), rect.center(), grey);
-                        r.on_hover_text(why);
+                        r.on_hover_text(t(why));
                     }
                 }
                 ui.add_space(6.0);
                 let on = usize::from(self.order == Order::Biggest);
                 let names = ["Newest", "Biggest"];
-                if let Some(tab) = widgets::tabs(ui, vec2(140.0, 30.0), names, on, p) {
+                if let Some(tab) = widgets::tabs(ui, vec2(164.0, 30.0), names, on, p) {
                     self.order = [Order::Newest, Order::Biggest][tab];
                 }
             });
@@ -421,8 +422,12 @@ impl Gallery {
                 _ => (None, false),
             }
         };
-        let kind = if full.is_some() { "Big" } else { "Small" };
-        describe(&r, Role::Image, &format!("{kind} picture of {}", n.name));
+        let words = if full.is_some() {
+            "Big picture of {}"
+        } else {
+            "Small picture of {}"
+        };
+        describe(&r, Role::Image, &say(words, &[&n.name]));
         // The small one is asked for first, and it stays below until the big one comes.
         let small = wanted.as_ref().map(|w| album.get(w));
         let mut why = match &small {
@@ -442,7 +447,7 @@ impl Gallery {
                 egui::Spinner::new().size(28.0).color(p.muted),
             );
         }
-        if let Some(why) = why {
+        if let Some(why) = why.map(t) {
             let words = ui.painter().layout_no_wrap(why.into(), text(13.5), p.ink);
             let at = Rect::from_center_size(room.center(), words.size() + vec2(28.0, 16.0));
             ui.painter().rect_filled(at, 9, p.surface);
@@ -477,7 +482,7 @@ impl Gallery {
             let c = pos2(at, room.center().y);
             let rect = Rect::from_center_size(c, Vec2::splat(40.0));
             let side = ui.interact(rect, r.id.with(name), Sense::click());
-            describe(&side, Role::Button, name);
+            describe(&side, Role::Button, t(name));
             let fill = if side.hovered() { 1.0 } else { 0.7 };
             ui.painter()
                 .circle_filled(c, 20.0, p.surface.gamma_multiply(fill));
@@ -512,7 +517,7 @@ impl Gallery {
                 ui.scope_id().with(("control", x as i32)),
                 Sense::click(),
             );
-            describe(&r, Role::Button, name);
+            describe(&r, Role::Button, t(name));
             if r.hovered() {
                 ui.painter().rect_filled(rect, 8, p.raised);
             }
@@ -559,7 +564,7 @@ impl Gallery {
             ui.scope_id().with("moment"),
             Sense::click_and_drag(),
         );
-        describe(&r, Role::Slider, "Moment");
+        describe(&r, Role::Slider, t("Moment"));
         let part = (now.at / now.seconds).clamp(0.0, 1.0) as f32;
         let x = bar.left() + bar.width() * part;
         ui.painter().rect_filled(bar, 2, p.line);

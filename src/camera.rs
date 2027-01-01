@@ -10,7 +10,7 @@ use std::{
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 
-use crate::sort::is_video;
+use crate::{sort::is_video, words::say};
 
 pub const SHORT: Duration = Duration::from_secs(10);
 /// Deleting a big video, or asking for all that there is.
@@ -193,7 +193,7 @@ impl<A: Ask> Camera<'_, A> {
     fn numbers(&mut self, what: u16, about: &[u32]) -> Result<Vec<u32>, String> {
         let (answer, data) = self.ask(what, about, LONG)?;
         if answer != OK {
-            return Err(format!("the iPhone answered {answer:#x}"));
+            return Err(say("the iPhone answered {}", &[&format!("{answer:#x}")]));
         }
         // How many there are goes first.
         let (all, _) = data.get(4..).unwrap_or_default().as_chunks::<4>();
@@ -295,9 +295,10 @@ impl<A: Ask> Camera<'_, A> {
         let (one, found) = self.find(photo)?;
         let answer = self.ask(DELETE, &[one.handle, 0], LONG)?.0;
         if answer != OK {
-            return Err(format!(
-                "the iPhone does not allow it, {answer:#x}. With iCloud Photos on, it may only be possible \
-                 on the iPhone"
+            return Err(say(
+                "the iPhone does not allow it, {}. With iCloud Photos on, it may only be possible on the \
+                 iPhone",
+                &[&format!("{answer:#x}")],
             ));
         }
         // The part of a Live Photo that moves, if it did not go away with the photo.

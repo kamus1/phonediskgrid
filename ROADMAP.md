@@ -9,7 +9,8 @@ What comes next, in order. Each one is a change of its own. The first version is
 5. **Delete from the program.** Only if it leaves the Photos app in order. Ready on Linux; on Windows it is being tried. On Mac, only apps for now.
 6. ✅ **Android.** The same map for an Android phone, on Windows and Linux. It reads a real one on both, and deletes its files one by one. On Windows, deleting has only been tried with a made-up phone.
 7. ✅ **Gallery.** See the photos and the videos big, one after another with the keys or the mouse, play the videos, and delete from there.
-8. **Download page.** The first version, ready to download.
+8. ✅ **In Spanish too.** The window and the page, in the language of the system or in the one that is chosen.
+9. **Download page.** The first version, ready to download.
 
 After the first version:
 

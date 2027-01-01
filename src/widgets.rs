@@ -13,6 +13,7 @@ use crate::{
     pictures::Picture,
     sort::is_video,
     theme::{Palette, strong, text},
+    words::{say, t},
 };
 
 /// Says what something is to those who cannot see it, and to the tests.
@@ -97,6 +98,7 @@ pub fn tabs<const N: usize>(
     for (i, name) in names.into_iter().enumerate() {
         let rect = place(i as f32);
         let r = ui.interact(rect, r.id.with(i), Sense::click());
+        let name = t(name);
         describe(&r, Role::Button, name);
         let (font, color) = if i == on {
             (strong(13.0), p.ink)
@@ -114,6 +116,7 @@ pub fn tabs<const N: usize>(
 
 /// A button with words. The `main` one of a place is filled.
 pub fn button(ui: &mut Ui, name: &str, main: bool, p: &Palette) -> Response {
+    let name = t(name);
     let ink = if main { p.surface } else { p.ink };
     let words = ui.painter().layout_no_wrap(name.into(), strong(13.0), ink);
     let (rect, r) = ui.allocate_exact_size(words.size() + vec2(26.0, 15.0), Sense::click());
@@ -138,6 +141,7 @@ pub fn button(ui: &mut Ui, name: &str, main: bool, p: &Palette) -> Response {
 
 /// A line of a menu, with something small at its right.
 pub fn menu_row(ui: &mut Ui, name: &str, note: &str, p: &Palette) -> Response {
+    let name = t(name);
     let words = ui.painter().layout_no_wrap(name.into(), text(13.5), p.ink);
     let note = ui
         .painter()
@@ -194,7 +198,7 @@ pub fn choice(ui: &mut Ui, name: &str, note: &str, on: bool, free: bool, p: &Pal
 /// Three lines.
 pub fn settings_button(ui: &mut Ui, p: &Palette) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-    describe(&r, Role::Button, "Settings");
+    describe(&r, Role::Button, t("Settings"));
     if r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, 8, p.panel);
     }
@@ -227,11 +231,11 @@ pub fn progress(ui: &mut Ui, wide: f32, done: Option<f32>, p: &Palette) {
 pub fn theme_button(ui: &mut Ui, p: &Palette) {
     let dark = ui.theme() == Theme::Dark;
     let (rect, r) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-    let name = if dark {
+    let name = t(if dark {
         "Light colours"
     } else {
         "Dark colours"
-    };
+    });
     describe(&r, Role::Button, name);
     let over = r.hovered() || r.has_focus();
     let back = if over { p.panel } else { p.surface };
@@ -268,6 +272,7 @@ pub fn picture_of(ui: &mut Ui, picture: &Picture, name: &str, room: Vec2, p: &Pa
             return r;
         }
         Picture::Nothing(why) => {
+            let why = t(why);
             ui.painter().rect_filled(rect, 8, p.line);
             describe(&r, Role::Label, why);
             let middle = Align2::CENTER_CENTER;
@@ -276,7 +281,7 @@ pub fn picture_of(ui: &mut Ui, picture: &Picture, name: &str, room: Vec2, p: &Pa
             return r;
         }
     };
-    describe(&r, Role::Image, &format!("Picture of {name}"));
+    describe(&r, Role::Image, &say("Picture of {}", &[name]));
     let size = texture.resolution_vec2();
     let size = size * (room / size).min_elem();
     let at = Rect::from_center_size(rect.center(), size);

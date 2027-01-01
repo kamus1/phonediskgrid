@@ -1,16 +1,25 @@
 //! Uses the whole window without opening it. With SHOTS=<folder> it also saves pictures of it.
 
-use eframe::egui::{Color32, ColorImage, Key, OutputCommand, Theme, Vec2, accesskit::Role, vec2};
-use egui_kittest::{Harness, kittest::Queryable};
+use eframe::egui::{
+    Color32, ColorImage, Key, OutputCommand, Shape, Theme, Vec2, accesskit::Role, vec2,
+};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
     app::App,
     camera,
     phone::{Cable, Found, Installed, Job, Link, Order, Plugged, What, Which},
-    sort::{AppSize, Details, Media, from_cable},
+    sort::{AppSize, Details, Media, Sorter, from_cable},
     theme,
-    tree::{Phone, example},
+    tree::{Phone, Source, example},
+    words::{
+        in_spanish, say, t,
+        tests::{is_english, speak},
+    },
 };
 
 type Window = Harness<'static, App>;
@@ -76,7 +85,12 @@ fn scanned() -> Phone {
     let mut files = vec![file(copy, 900, 7)];
     files.extend((0..40).map(|i| file(format!("/DCIM/100APPLE/IMG_{i}.MOV"), 600, 7 + i)));
     let app = |name: &str, app: u64, data: u64| AppSize {
-        id: name.into(),
+        id: if name == "Maps" {
+            "com.apple.Maps"
+        } else {
+            name
+        }
+        .into(),
         name: name.into(),
         app: app * M,
         data: data * M,
@@ -129,7 +143,7 @@ fn options(h: &mut Window, name: &str) {
     row.unwrap().click_secondary();
     h.run_steps(8);
     let short = name.rsplit('/').next().unwrap();
-    h.get_by_label(&format!("Options of {short}"));
+    h.get_by_label(&say("Options of {}", &[short]));
 }
 
 const NORMAL: Vec2 = vec2(1220.0, 800.0);
@@ -1203,6 +1217,191 @@ fn another_phone_is_chosen_in_the_settings() {
     }
 }
 
+/// Takes a picture in Spanish, and looks for a text that is still in English.
+fn all_in_spanish(h: &mut Window, name: &str) {
+    shot(h, &format!("spanish-{name}"));
+    let mut all = vec![];
+    for n in h.query_all_by(|n| n.label().or(n.value()).is_some()) {
+        let n = n.accesskit_node();
+        all.extend(n.label().or(n.value()));
+    }
+    // Most of it is painted without more.
+    let mut shapes: Vec<_> = h.output().shapes.iter().map(|s| &s.shape).collect();
+    while let Some(shape) = shapes.pop() {
+        match shape {
+            Shape::Vec(more) => shapes.extend(more),
+            Shape::Text(text) => all.push(text.galley.text().to_owned()),
+            _ => {}
+        }
+    }
+    assert!(
+        all.iter()
+            .any(|text| text == "PhoneDiskGrid" || text == "Ana's iPhone")
+    );
+    all.retain(|text| is_english(text));
+    assert!(all.is_empty(), "{name}: {all:?}");
+}
+
+#[test]
+fn it_can_be_read_in_spanish() {
+    let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(mine()));
+    h.state_mut().link.status().cable = Cable::Ready;
+    h.state_mut().link.status().udid = "one".into();
+    h.run();
+    h.get_by_label("Settings").click();
+    h.run();
+    h.get_by_label("Español").click();
+    h.run();
+    h.get_by_label("Configuración").click();
+    h.run();
+    all_in_spanish(&mut h, "settings");
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_by_label("de 128 GB");
+    all_in_spanish(&mut h, "grid");
+    h.get_by_label("Informe completo").click();
+    h.run();
+    h.get_by_label("Cómo hacer uno").click();
+    h.run();
+    all_in_spanish(&mut h, "steps");
+    h.get_by_label("Entendido").click();
+    h.run();
+
+    // An app, that can be deleted.
+    h.get_all_by_label("Apps").next().unwrap().click();
+    h.run();
+    let game = h.get_all_by_role_and_label(Role::Button, "Game");
+    let game = game.max_by_key(|n| n.rect().left() as i32);
+    game.unwrap().click_secondary();
+    h.run_steps(8);
+    all_in_spanish(&mut h, "menu");
+    h.get_by_label("Eliminar…").click();
+    h.run();
+    h.get_by_label("¿Eliminar Game?");
+    all_in_spanish(&mut h, "question");
+    h.get_by_label("Cancelar").click();
+    h.run();
+    h.get_by_label("Más grandes").click();
+    h.run();
+    all_in_spanish(&mut h, "biggest");
+    h.get_by_label("Lista").click();
+    h.run();
+    all_in_spanish(&mut h, "list");
+    h.get_by_label("Galería").click();
+    h.run_steps(5);
+    all_in_spanish(&mut h, "gallery");
+
+    // Small, and with what is not known inside.
+    h.get_by_label("Cuadros").click();
+    h.run_steps(5);
+    h.set_size(SMALL);
+    h.ctx.set_theme(Theme::Light);
+    h.run();
+    all_in_spanish(&mut h, "small");
+
+    // It can go back.
+    h.get_by_label("Configuración").click();
+    h.run();
+    h.get_by_label("English").click();
+    h.run();
+    h.get_by_label("Settings");
+
+    for (i, cable) in [
+        Cable::Searching,
+        Cable::NoService,
+        Cable::Unplugged,
+        Cable::Transfer,
+        Cable::Trust,
+        Cable::Locked,
+        Cable::Denied,
+        Cable::Ready,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        speak(true);
+        let (mut h, _orders) = window(Theme::Dark, SMALL, None);
+        let busy = cable == Cable::Ready;
+        h.state_mut().link.status().cable = cable;
+        h.state_mut().link.status().job = busy.then_some(Job::Files {
+            files: 1234,
+            bytes: 5_600_000_000,
+        });
+        h.run_steps(4);
+        all_in_spanish(&mut h, &format!("start-{i}"));
+    }
+}
+
+#[test]
+fn only_the_names_of_the_program_are_in_spanish() {
+    speak(true);
+    let app = |id: &str, name: &str| AppSize {
+        id: id.into(),
+        name: name.into(),
+        app: 50_000_000,
+        data: 0,
+        app_path: String::new(),
+        data_path: String::new(),
+    };
+    let shown = |apps: &[AppSize]| {
+        let tree = from_cable(Details::default(), &[], apps, Default::default()).tree;
+        let all = tree[tree[crate::tree::ROOT].children[0]].children.iter();
+        let mut all: Vec<_> = all.map(|&id| tree.name(id).into_owned()).collect();
+        all.sort();
+        all
+    };
+    // Apple's are called by the program, and the others by the phone.
+    let apps = [
+        app("com.apple.Maps", "Karten"),
+        app("com.a.data", "Data"),
+        app("com.a.music", "Music"),
+    ];
+    assert_eq!(shown(&apps), ["Data", "Mapas", "Music"]);
+    assert_eq!(shown(&[app("com.apple.Music", "Music")]), ["Música"]);
+
+    // One of a report, that nothing says what it is.
+    let mut lost = Sorter::default();
+    let folder =
+        "/private/var/mobile/Containers/Data/Application/1A2B3C4D-0000-0000-0000-000000000000";
+    lost.file(&format!("{folder}/Documents/a"), 50_000_000, 0, 0);
+    let tree = lost
+        .finish(Details::default(), 0, "No detail", Source::Report)
+        .tree;
+    let apps = &tree[tree[crate::tree::ROOT].children[0]];
+    assert_eq!(
+        tree.name(apps.children[0]),
+        "App sin identificar (1A2B3C4D)"
+    );
+}
+
+#[test]
+fn the_names_of_the_phone_stay_as_they_are() {
+    use crate::mtp::made_up::Phone as Made;
+    speak(true);
+    let made = Made::new(&[
+        ("Music/song.mp3", 5_000_000),
+        ("DCIM/Camera/a.jpg", 1_000_000),
+    ]);
+    let phone =
+        crate::android::scan(&mut crate::mtp::Files::new(made).unwrap(), |_, _| true).unwrap();
+    let names = |id| {
+        let kids = phone.tree[id].children.iter();
+        kids.map(|&kid| phone.tree.name(kid).into_owned())
+            .collect::<Vec<_>>()
+    };
+    let root = names(crate::tree::ROOT);
+    assert!(
+        root.contains(&"Otros archivos".into()) && root.contains(&"Fotos y videos".into()),
+        "{root:?}"
+    );
+    let other = phone.tree[crate::tree::ROOT].children.iter();
+    let other = other
+        .copied()
+        .find(|&id| phone.tree[id].name == "Other files")
+        .unwrap();
+    assert_eq!(names(other), ["Music"]);
+}
+
 /// Run by hand: cargo test --release -- --ignored --nocapture speed
 #[test]
 #[ignore]
@@ -1243,7 +1442,12 @@ fn speed() {
 fn full() -> Phone {
     const M: u64 = 1_000_000;
     let about = Details {
-        name: "Ana's iPhone".into(),
+        name: if in_spanish() {
+            "iPhone de Ana"
+        } else {
+            "Ana's iPhone"
+        }
+        .into(),
         model: "iPhone 13".into(),
         ios: "27.2.1".into(),
         total: 128_000 * M,
@@ -1409,6 +1613,13 @@ fn landscape([wide, high]: [usize; 2], hour: usize) -> ColorImage {
 /// With SHOTS=<folder> it makes the pictures that the page has.
 #[test]
 fn the_pictures_of_the_page() {
+    pictures_of_the_page("");
+    speak(true);
+    pictures_of_the_page("-es");
+}
+
+fn pictures_of_the_page(end: &str) {
+    let shot = |h: &mut Window, name: &str| shot(h, &format!("{name}{end}"));
     let open = || {
         let (mut h, orders) = window_at(2.0, Theme::Dark, vec2(1180.0, 740.0), Some(full()));
         h.state_mut().link.status().cable = Cable::Ready;
@@ -1418,10 +1629,10 @@ fn the_pictures_of_the_page() {
     };
     let (mut h, _orders) = open();
     shot(&mut h, "page-grid");
-    h.get_by_label("List").click();
+    h.get_by_label(t("List")).click();
     h.run();
     for name in ["Photos and videos", "Videos"] {
-        h.get_by_label(&format!("Open {name}")).click();
+        h.get_by_label(&say("Open {}", &[t(name)])).click();
         h.run();
     }
     h.set_size(vec2(830.0, 545.0));
@@ -1430,7 +1641,7 @@ fn the_pictures_of_the_page() {
     shot(&mut h, "page-list");
 
     let (mut h, _orders) = open();
-    h.get_by_label("Biggest files").click();
+    h.get_by_label(t("Biggest files")).click();
     h.run();
     h.get_by_role_and_label(Role::Button, "101APPLE/IMG_1843.MOV")
         .click();
@@ -1443,7 +1654,7 @@ fn the_pictures_of_the_page() {
     if camera::AVAILABLE {
         options(&mut h, "101APPLE/IMG_1843.MOV");
         shot(&mut h, "page-menu");
-        h.get_by_label("Delete…").click();
+        h.get_by_label(t("Delete…")).click();
         h.run_steps(40);
         shot(&mut h, "page-question");
         h.key_press(Key::Escape);
@@ -1456,7 +1667,7 @@ fn the_pictures_of_the_page() {
     let desk = h.state().link.desk.clone();
     h.set_size(vec2(780.0, 595.0));
     h.run_steps(5);
-    h.get_by_label("Gallery").click();
+    h.get_by_label(t("Gallery")).click();
     h.run_steps(3);
     let mut hour = 0;
     for _ in 0..40 {
@@ -1468,8 +1679,11 @@ fn the_pictures_of_the_page() {
         }
     }
     crate::reader::tests::phone(desk.parts.clone(), vec![(heavy, lake.to_vec())]);
-    wait_for(&mut h, "Big picture of 101APPLE/IMG_1843.MOV");
-    let bar = h.get_by_label("Moment").rect();
+    wait_for(
+        &mut h,
+        &say("Big picture of {}", &["101APPLE/IMG_1843.MOV"]),
+    );
+    let bar = h.get_by_label(t("Moment")).rect();
     let at = bar.left_center() + vec2(bar.width() * 0.4, 0.0);
     h.hover_at(at);
     h.run_steps(1);
@@ -1478,7 +1692,7 @@ fn the_pictures_of_the_page() {
     h.drop_at(at);
     h.run_steps(10);
     h.key_press(Key::Space);
-    wait_for(&mut h, "Pause");
+    wait_for(&mut h, t("Pause"));
     h.hover_at(eframe::egui::pos2(778.0, 593.0));
     for _ in 0..30 {
         std::thread::sleep(std::time::Duration::from_millis(5));

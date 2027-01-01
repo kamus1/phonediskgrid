@@ -1,6 +1,6 @@
 //! Decides where each file of the iPhone goes, and builds the tree. The same for the cable and the report.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -69,6 +69,8 @@ pub struct Sorter {
     /// UUID of a folder -> name of its app, when the cable gave it.
     pub known: HashMap<String, String>,
     pub colors: Colors,
+    /// The names of apps that the phone gives.
+    theirs: HashSet<String>,
     /// UUID of a folder -> name of the .app inside.
     programs: HashMap<String, String>,
     hints: HashMap<String, Vec<(String, u8)>>,
@@ -151,6 +153,9 @@ impl Sorter {
 
     pub fn app(&mut self, a: &AppSize) {
         let name = shown_name(&a.id, &a.name);
+        if apple_app(&a.id).is_none() {
+            self.theirs.insert(name.into());
+        }
         for (part, size, at) in [
             ("App", a.app, &a.app_path),
             ("Documents and data", a.data, &a.data_path),
@@ -428,6 +433,8 @@ impl Sorter {
             );
             groups.push((rest, Kind::Rest, branch));
         }
+        let mut tree = Tree::new(groups, &self.colors);
+        tree.theirs = self.theirs;
         let about_text = [
             about.model.clone(),
             match about.ios.as_str() {
@@ -445,7 +452,7 @@ impl Sorter {
             total: about.total,
             used: used.max(seen),
             source,
-            tree: Tree::new(groups, &self.colors),
+            tree,
             installed: None,
         }
     }
@@ -498,19 +505,25 @@ pub fn shown_name<'a>(id: &str, name: &'a str) -> &'a str {
     apple_app(id).unwrap_or(name)
 }
 
+const APPLE: [(&str, &str); 9] = [
+    ("com.apple.MobileSMS", "Messages"),
+    ("com.apple.mobileslideshow", "Photos (app)"),
+    ("com.apple.mobilemail", "Mail"),
+    ("com.apple.mobilesafari", "Safari"),
+    ("com.apple.mobilenotes", "Notes"),
+    ("com.apple.Maps", "Maps"),
+    ("com.apple.podcasts", "Podcasts"),
+    ("com.apple.Music", "Music"),
+    ("com.apple.DocumentsApp", "Files"),
+];
+
 fn apple_app(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "com.apple.MobileSMS" => "Messages",
-        "com.apple.mobileslideshow" => "Photos (app)",
-        "com.apple.mobilemail" => "Mail",
-        "com.apple.mobilesafari" => "Safari",
-        "com.apple.mobilenotes" => "Notes",
-        "com.apple.Maps" => "Maps",
-        "com.apple.podcasts" => "Podcasts",
-        "com.apple.Music" => "Music",
-        "com.apple.DocumentsApp" => "Files",
-        _ => return None,
-    })
+    APPLE.iter().find(|app| app.0 == id).map(|app| app.1)
+}
+
+/// If the program gives this name to an app. Any other name is the one that the phone gives.
+pub fn is_ours(name: &str) -> bool {
+    APPLE.iter().any(|app| app.1 == name) || name.starts_with(UNKNOWN) || name == STUCK
 }
 
 /// The name of the installed app that looks the most like an identifier.

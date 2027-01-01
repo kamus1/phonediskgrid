@@ -6,7 +6,7 @@ use eframe::egui::{
     text::LayoutJob, vec2,
 };
 
-use std::{ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use crate::{
     advice::{Step, how_to_delete, what_it_is},
@@ -17,8 +17,9 @@ use crate::{
     phone::Doomed,
     pictures::{Album, Picture, Wanted},
     theme::{Palette, strong, text},
-    tree::{Id, Kind, Phone, ROOT, Tree, date_text, percent_text, short, size_text},
+    tree::{Id, Kind, Phone, ROOT, Tree, date_text, percent_text, size_text},
     widgets::{self, describe, elided},
+    words::{say, t},
 };
 
 const MOVE_SECONDS: f64 = 0.32;
@@ -280,12 +281,12 @@ impl Viewer {
         ui.horizontal(|ui| {
             ui.label(RichText::new(size_text(used)).font(strong(14.0)));
             ui.label(
-                RichText::new(format!("of {}", size_text(total)))
+                RichText::new(say("of {}", &[&size_text(total)]))
                     .font(text(14.0))
                     .color(p.muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("free").font(text(14.0)).color(p.muted));
+                ui.label(RichText::new(t("free")).font(text(14.0)).color(p.muted));
                 ui.label(RichText::new(size_text(free)).font(strong(14.0)));
             });
         });
@@ -303,7 +304,7 @@ impl Viewer {
             );
             x += wide;
             let r = ui.interact(rect, ui.scope_id().with(("disk", id)), Sense::click());
-            describe(&r, Role::Button, &tree[id].name);
+            describe(&r, Role::Button, &tree.full_name(id));
             let end = |yes| if yes { 5 } else { 2 };
             let round = CornerRadius {
                 nw: end(i == 0),
@@ -355,19 +356,19 @@ impl Viewer {
                     ui.painter().line(points, Stroke::new(1.5, p.muted));
                 }
                 let name = if i == 0 {
-                    "Everything"
+                    t("Everything").into()
                 } else {
-                    &self.phone.tree[id].name
+                    self.phone.tree.full_name(id)
                 };
                 let (font, color) = if last {
                     (strong(14.0), p.ink)
                 } else {
                     (text(14.0), p.muted)
                 };
-                let label = elided(ui.painter(), name, font, 260.0);
+                let label = elided(ui.painter(), &name, font, 260.0);
                 let (rect, r) =
                     ui.allocate_exact_size(label.size() + vec2(14.0, 10.0), Sense::click());
-                describe(&r, Role::Button, name);
+                describe(&r, Role::Button, &name);
                 if !last && (r.hovered() || r.has_focus()) {
                     ui.painter().rect_filled(rect, 7, p.panel);
                 }
@@ -455,7 +456,7 @@ impl Viewer {
         let folder = !n.children.is_empty();
         let (rect, r) =
             ui.allocate_exact_size(vec2(ui.available_width() - 8.0, ROW), Sense::click());
-        describe(&r, Role::Button, &n.name);
+        describe(&r, Role::Button, &tree.full_name(id));
         // In the list light up the row that holds what the map is pointing at.
         let on = self
             .over_map
@@ -476,7 +477,7 @@ impl Viewer {
         let name_font = if folder { strong(13.0) } else { text(13.0) };
         let name = elided(
             ui.painter(),
-            short(n),
+            &tree.name(id),
             name_font,
             inside.width() - size.size().x - 30.0,
         );
@@ -487,7 +488,7 @@ impl Viewer {
         ui.painter().galley(name_at, name, p.ink);
         let room = inside.right() - size.size().x - 10.0 - after;
         if self.view == View::Biggest && room > 40.0 {
-            let owner = elided(ui.painter(), owner(tree, id), text(12.0), room);
+            let owner = elided(ui.painter(), &owner(tree, id), text(12.0), room);
             ui.painter().galley(pos2(after, top + 1.0), owner, p.muted);
         }
         ui.painter()
@@ -514,7 +515,7 @@ impl Viewer {
     fn map(&mut self, ui: &mut Ui, left: f32, p: &Palette) {
         let area = ui.available_rect_before_wrap().with_min_x(left);
         let response = ui.allocate_rect(area, Sense::click());
-        describe(&response, Role::Image, "Map of the used space");
+        describe(&response, Role::Image, t("Map of the used space"));
         let now = ui.input(|i| i.time);
         let progress = |start: f64| ((now - start) / MOVE_SECONDS).clamp(0.0, 1.0) as f32;
 
@@ -634,10 +635,14 @@ impl Viewer {
                 .painter()
                 .layout_no_wrap(size_text(n.size), strong(13.5), p.ink);
             let room = ui.available_width() - size.size().x - 30.0;
-            let name = elided(ui.painter(), short(n), strong(13.5), room);
+            let name = elided(ui.painter(), &self.phone.tree.name(id), strong(13.5), room);
             let (rect, r) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-            describe(&r, Role::Label, &format!("About {}", n.name));
+            describe(
+                &r,
+                Role::Label,
+                &say("About {}", &[&self.phone.tree.full_name(id)]),
+            );
             let y = rect.center().y;
             let dot = Rect::from_center_size(pos2(rect.left() + 5.5, y), vec2(11.0, 11.0));
             ui.painter()
@@ -723,17 +728,19 @@ impl Viewer {
 /// One place of the phone where it can be deleted, or why there is none.
 fn way(ui: &mut Ui, step: &Step, p: &Palette) {
     if step.route.is_empty() {
-        ui.label(RichText::new(step.words).font(text(12.5)).color(p.muted));
+        ui.label(RichText::new(t(step.words)).font(text(12.5)).color(p.muted));
         return;
     }
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (rect, r) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::hover());
-        describe(&r, Role::Label, "Delete it on the phone");
+        describe(&r, Role::Label, t("Delete it on the phone"));
         Mark::Bin.draw(ui.painter(), rect.center(), p.muted);
-        let r = ui.add(egui::Label::new(RichText::new(&step.route).font(text(12.5))).wrap());
+        let route = step.route.split(" › ").map(t).collect::<Vec<_>>();
+        let route = route.join(" › ");
+        let r = ui.add(egui::Label::new(RichText::new(route).font(text(12.5))).wrap());
         if !step.words.is_empty() {
-            r.on_hover_text(step.words);
+            r.on_hover_text(t(step.words));
         }
     });
 }
@@ -883,10 +890,10 @@ impl Viewer {
 }
 
 /// What a file belongs to, for people: the app, or else the big group.
-fn owner(tree: &Tree, id: Id) -> &str {
+fn owner(tree: &Tree, id: Id) -> Cow<'_, str> {
     let path = tree.path(tree[id].parent);
     let step = if tree[id].kind == Kind::Apps { 2 } else { 1 };
-    path.get(step).map_or("", |&i| tree[i].name.as_str())
+    path.get(step).map_or("".into(), |&i| tree.name(i))
 }
 
 fn lit(c: Color32) -> Color32 {
@@ -942,7 +949,7 @@ fn square(painter: &Painter, tree: &Tree, tile: Tile, solid: f32, p: &Palette) {
     } else {
         room
     };
-    let name = elided(&painter, short(&tree[id]), strong(big), name_room);
+    let name = elided(&painter, &tree.name(id), strong(big), name_room);
     // Just one letter and the dots says nothing.
     if name.elided && name.size().x < 32.0 {
         return;
@@ -989,7 +996,7 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
         widgets::picture_of(ui, &picture, &n.name, vec2(240.0, 200.0), p);
         ui.add_space(4.0);
     }
-    ui.label(RichText::new(&n.name).font(strong(14.0)));
+    ui.label(RichText::new(tree.full_name(id)).font(strong(14.0)));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         ui.label(RichText::new(size_text(n.size)).font(strong(13.0)));
@@ -999,13 +1006,13 @@ fn about(ui: &mut Ui, phone: &Phone, album: &Album, id: Id, p: &Palette) {
     let muted = |t: String| RichText::new(t).font(text(12.0)).color(p.muted);
     let path = tree.path(n.parent);
     if path.len() > 1 {
-        let names: Vec<_> = path[1..].iter().map(|&i| tree[i].name.as_str()).collect();
+        let names: Vec<_> = path[1..].iter().map(|&i| tree.name(i)).collect();
         ui.label(muted(names.join(" › ")));
     }
     if n.files > 1 {
         ui.label(muted(phone.files_text(n.files)));
     }
     if let Some(words) = what_it_is(phone, id) {
-        ui.label(muted(words.into()));
+        ui.label(muted(t(words).into()));
     }
 }

@@ -13,6 +13,7 @@ use crate::{
     theme::{Palette, strong, text},
     tree::{Id, Kind, Phone, Source, short, size_text},
     widgets::{button, describe, elided, picture_of},
+    words::{say, t},
 };
 
 const WIDE: f32 = 250.0;
@@ -153,7 +154,7 @@ impl Menu {
                 ui.set_width(WIDE);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let n = &phone.tree[self.id];
-                title(ui, short(n), &size_text(n.size), p);
+                title(ui, &phone.tree.name(self.id), &size_text(n.size), p);
                 if offer.open && row(ui, "Open", Mark::Open, p.ink, p).clicked() {
                     choice = Some(Choice::Open);
                 }
@@ -173,7 +174,7 @@ impl Menu {
                             "Delete…".to_owned()
                         } else {
                             // It is something inside of the app, and this is much more than it.
-                            format!("Delete all of {name}…")
+                            say("Delete all of {}…", &[name])
                         };
                         if row(ui, &words, Mark::Bin, p.wrong, p).clicked() {
                             choice = Some(Choice::Delete);
@@ -188,7 +189,7 @@ impl Menu {
 
 fn title(ui: &mut Ui, name: &str, size: &str, p: &Palette) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    describe(&r, Role::Label, &format!("Options of {name}"));
+    describe(&r, Role::Label, &say("Options of {}", &[name]));
     let size = ui
         .painter()
         .layout_no_wrap(size.into(), text(12.5), p.muted);
@@ -209,6 +210,7 @@ fn line(ui: &mut Ui, p: &Palette) {
 }
 
 fn row(ui: &mut Ui, name: &str, mark: Mark, color: Color32, p: &Palette) -> Response {
+    let name = t(name);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     describe(&r, Role::Button, name);
     if r.hovered() || r.has_focus() {
@@ -230,19 +232,19 @@ fn row(ui: &mut Ui, name: &str, mark: Mark, color: Color32, p: &Palette) -> Resp
 fn cannot(ui: &mut Ui, why: &str, p: &Palette) {
     let grey = p.muted.gamma_multiply(0.7);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    describe(&r, Role::Label, "Delete, not available");
+    describe(&r, Role::Label, t("Delete, not available"));
     let y = rect.center().y;
     Mark::Bin.draw(ui.painter(), pos2(rect.left() + 18.0, y), grey);
     let words = ui
         .painter()
-        .layout_no_wrap("Delete".into(), text(13.5), grey);
+        .layout_no_wrap(t("Delete").into(), text(13.5), grey);
     let at = pos2(rect.left() + 36.0, y - words.size().y / 2.0);
     ui.painter().galley(at, words, grey);
     ui.horizontal(|ui| {
         ui.add_space(36.0);
         ui.vertical(|ui| {
             ui.set_width(WIDE - 46.0);
-            ui.label(RichText::new(why).font(text(12.5)).color(p.muted));
+            ui.label(RichText::new(t(why)).font(text(12.5)).color(p.muted));
             ui.add_space(6.0);
         });
     });
@@ -250,6 +252,7 @@ fn cannot(ui: &mut Ui, why: &str, p: &Palette) {
 
 /// A button that is only a picture. Its name is in the note.
 pub fn mark_button(ui: &mut Ui, mark: Mark, name: &str, size: f32, p: &Palette) -> Response {
+    let name = t(name);
     let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     describe(&r, Role::Button, name);
     if r.hovered() || r.has_focus() {
@@ -421,7 +424,9 @@ impl Question {
         let shown = modal.show(ui.ctx(), |ui| {
             ui.set_width(380.0);
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.label(RichText::new(format!("Delete {}?", short(n))).font(strong(18.0)));
+            ui.label(
+                RichText::new(say("Delete {}?", &[&phone.tree.name(self.id)])).font(strong(18.0)),
+            );
             if let Some(photo) = Wanted::new(&phone.tree, self.id) {
                 let picture = album.get(&photo);
                 let tall = match picture {
@@ -433,22 +438,21 @@ impl Question {
             }
             let size = size_text(n.size);
             let words = match doomed.as_ref().map(|(_, d)| &d.what) {
-                Ok(What::App(_)) => {
-                    format!("{size}, with all its data. It cannot be recovered.")
-                }
-                Ok(What::Photo(_)) => format!(
-                    "{size}. It cannot be recovered. With iCloud Photos, it goes away from your other \
-                     devices too."
+                Ok(What::App(_)) => say("{}, with all its data. It cannot be recovered.", &[&size]),
+                Ok(What::Photo(_)) => say(
+                    "{}. It cannot be recovered. With iCloud Photos, it goes away from your other \
+                     devices too.",
+                    &[&size],
                 ),
                 Ok(What::File(file)) => {
-                    let app = phone.tree.app(self.id).map(|app| &phone.tree[app].name);
+                    let app = phone.tree.app(self.id).map(|app| phone.tree.name(app));
                     let app = app.map_or(String::new(), |app| {
-                        format!(" {app} could need it.")
+                        format!(" {}", say("{} could need it.", &[&app]))
                     });
                     let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-                    format!("{size}, in {folder}. It cannot be recovered.{app}")
+                    say("{}, in {}. It cannot be recovered.", &[&size, folder]) + &app
                 }
-                Err(why) => (*why).to_owned(),
+                Err(why) => t(why).to_owned(),
             };
             ui.label(RichText::new(words).font(text(14.0)).color(p.muted));
             ui.add_space(8.0);
@@ -475,6 +479,7 @@ impl Question {
 }
 
 fn red_button(ui: &mut Ui, name: &str, p: &Palette) -> Response {
+    let name = t(name);
     let ink = Palette::ink_on(p.wrong);
     let words = ui.painter().layout_no_wrap(name.into(), strong(13.0), ink);
     let (rect, r) = ui.allocate_exact_size(words.size() + vec2(50.0, 15.0), Sense::click());

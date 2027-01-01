@@ -1,0 +1,6 @@
+- [x] One table with each text in English and in Spanish, and a test that finds the ones that are missing
+- [x] The window, the messages of both phones, the numbers and the dates
+- [x] The language of the system, on Linux and on Windows
+- [x] The choice in the menu, and it is remembered
+- [x] The download page in both languages, with its pictures
+- [x] By hand: it reads well, and nothing is cut

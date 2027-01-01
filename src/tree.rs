@@ -1,13 +1,17 @@
 //! What takes up the space, as a tree. Nodes live in one list and point to each other by position.
 
-use std::collections::HashMap;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use crate::{
     branch::Branch,
     colors::{Colors, Tint},
     phone::{Doomed, Installed, What},
     pictures::{self, Wanted},
-    sort::{Details, LIVE, Sorter, is_video},
+    sort::{Details, LIVE, Sorter, UNKNOWN, is_ours, is_video},
+    words::{months, number, t},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,6 +47,8 @@ pub struct Tree {
     tints: Vec<Tint>,
     /// The real paths of the ones that are not just inside of the folder above.
     places: HashMap<Id, Vec<String>>,
+    /// The names of apps that the phone gives, even if the program uses them too.
+    pub theirs: HashSet<String>,
 }
 
 pub const ROOT: Id = 0;
@@ -61,6 +67,7 @@ impl Tree {
             nodes: vec![],
             tints: vec![],
             places: HashMap::new(),
+            theirs: HashSet::new(),
         };
         me.node("Everything".into(), 0, 0, 0, Kind::Rest, ROOT);
         for (name, kind, branch) in groups {
@@ -274,6 +281,36 @@ impl Tree {
         all
     }
 
+    /// Its name for people. The ones of the phone stay as they are, and the ones of the program are in its language.
+    pub fn full_name(&self, id: Id) -> Cow<'_, str> {
+        let own = &*self[id].name;
+        let up = self[id].parent;
+        let app = up != ROOT
+            && self[up].parent == ROOT
+            && matches!(self[up].kind, Kind::Apps | Kind::Cloud);
+        if app && own != SMALL_FILES && (!is_ours(own) || self.theirs.contains(own)) {
+            return own.into();
+        }
+        if let Some(code) = own.strip_prefix(UNKNOWN) {
+            return format!("{}{code}", t(UNKNOWN)).into();
+        }
+        let words = t(own);
+        let end = format!("/{own}");
+        if words != own && self.places(id).iter().any(|at| at.ends_with(&end)) {
+            return own.into();
+        }
+        words.into()
+    }
+
+    /// The same, without the folder that a photo has before its name.
+    pub fn name(&self, id: Id) -> Cow<'_, str> {
+        let name = self.full_name(id);
+        match (self[id].kind, name.rfind('/')) {
+            (Kind::Photos | Kind::Video, Some(at)) => name[at + 1..].to_owned().into(),
+            _ => name,
+        }
+    }
+
     /// The step right below `from` on the way to `id`, if `id` is inside `from`.
     pub fn step_towards(&self, from: Id, mut id: Id) -> Option<Id> {
         while id != ROOT {
@@ -325,6 +362,7 @@ pub fn size_text(bytes: u64) -> String {
     let decimals = usize::from(unit >= 2 && n < 99.95);
     let text = format!("{n:.decimals$}");
     let text = text.strip_suffix(".0").unwrap_or(&text);
+    let text = number(text.to_owned());
     format!("{text} {}", ["B", "KB", "MB", "GB", "TB"][unit])
 }
 
@@ -335,17 +373,17 @@ pub fn percent_text(part: u64, whole: u64) -> String {
         part as f64 / whole as f64 * 100.0
     };
     if p > 0.0 && p < 0.1 {
-        return "<0.1%".into();
+        return number("<0.1%".into());
     }
     let text = format!("{p:.1}");
-    format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
+    number(format!("{}%", text.strip_suffix(".0").unwrap_or(&text)))
 }
 
 pub fn date_text(modified: u32, how: &str) -> String {
     let date = chrono::DateTime::from_timestamp_secs(modified.into());
     let date = date.filter(|_| modified > 0);
     date.map_or(String::new(), |d| {
-        d.with_timezone(&chrono::Local).format(how).to_string()
+        months(&d.with_timezone(&chrono::Local).format(how).to_string())
     })
 }
 
@@ -358,7 +396,7 @@ pub fn count_text(n: u32) -> String {
         }
         out.push(d);
     }
-    out
+    number(out)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -454,7 +492,7 @@ impl Phone {
             Source::Cable => "items",
             _ => "files",
         };
-        format!("{} {name}", count_text(n))
+        format!("{} {}", count_text(n), t(name))
     }
 }
 

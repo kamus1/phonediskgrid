@@ -9,8 +9,9 @@ use eframe::egui::{
 
 use crate::{
     theme::{Palette, strong, text},
-    tree::{Id, Phone, ROOT, Source, Tree, count_text, date_text, percent_text, short, size_text},
+    tree::{Id, Phone, ROOT, Source, Tree, count_text, date_text, percent_text, size_text},
     widgets::{describe, elided, scroll_to},
+    words::{say, t},
 };
 
 const ROW: f32 = 28.0;
@@ -105,7 +106,7 @@ impl List {
             (Column::Size | Column::Share, true) => {}
             (Column::Size | Column::Share, false) => kids.reverse(),
             (Column::Name, down) => {
-                kids.sort_by_cached_key(|&id| short(&tree[id]).to_lowercase());
+                kids.sort_by_cached_key(|&id| tree.name(id).to_lowercase());
                 if down {
                     kids.reverse();
                 }
@@ -233,7 +234,7 @@ impl List {
             for &(id, depth) in &self.rows[range] {
                 let folder = !tree[id].children.is_empty();
                 let (rect, r) = ui.allocate_exact_size(vec2(wide, ROW), Sense::click());
-                describe(&r, Role::Button, &tree[id].name);
+                describe(&r, Role::Button, &tree.full_name(id));
                 let arrow_at = Rect::from_min_size(
                     rect.min + vec2(4.0 + depth as f32 * STEP, 0.0),
                     vec2(ARROW, ROW),
@@ -253,8 +254,8 @@ impl List {
                 if folder {
                     let open = self.open.contains(&id);
                     let a = ui.interact(arrow_at, r.id.with("arrow"), Sense::click());
-                    let word = if open { "Close" } else { "Open" };
-                    describe(&a, Role::Button, &format!("{word} {}", tree[id].name));
+                    let words = if open { "Close {}" } else { "Open {}" };
+                    describe(&a, Role::Button, &say(words, &[&tree.full_name(id)]));
                     let color = if a.hovered() { p.ink } else { p.muted };
                     arrow(
                         ui.painter(),
@@ -314,12 +315,12 @@ impl List {
             describe(
                 &r,
                 Role::Button,
-                &format!("Sort by {}", name.to_lowercase()),
+                &say("Sort by {}", &[&t(name).to_lowercase()]),
             );
             let on = self.by == c;
             let color = if on || r.hovered() { p.ink } else { p.muted };
             let font = if on { strong(12.5) } else { text(12.5) };
-            let words = ui.painter().layout_no_wrap(name.into(), font, color);
+            let words = ui.painter().layout_no_wrap(t(name).into(), font, color);
             let y = rect.center().y;
             let x = if c == Column::Name {
                 rect.left() + 4.0 + ARROW + 20.0
@@ -412,7 +413,7 @@ fn row(
     } else {
         strong(13.0)
     };
-    let name = elided(painter, short(n), font, right - left - 22.0);
+    let name = elided(painter, &tree.name(id), font, right - left - 22.0);
     let at = pos2(left + 20.0, y - name.size().y / 2.0);
     painter.galley(at, name, p.ink);
 }

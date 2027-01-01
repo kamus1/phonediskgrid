@@ -43,6 +43,7 @@ use crate::{
     report::{Reader, when},
     sort::{AppSize, Details, Media, from_cable, is_uuid, is_video, shown_name},
     tree::Phone,
+    words::{say, t},
 };
 
 const LOOK_EVERY: Duration = if cfg!(test) {
@@ -696,8 +697,9 @@ impl Hands {
                     if self.leaves(this) {
                         // Nobody waits for it any more.
                     } else if let Some(name) = &doomed {
-                        self.done(Err(format!(
-                            "Unplugged before knowing if {name} was deleted. Scan again."
+                        self.done(Err(say(
+                            "Unplugged before knowing if {} was deleted. Scan again.",
+                            &[name],
                         )));
                     } else if !look {
                         self.done(Err("The iPhone was unplugged. Check the cable.".into()));
@@ -721,16 +723,15 @@ impl Hands {
                 // Nobody asked to look for reports: if it fails, there is nothing to tell.
                 Err(_) if look => self.change(|s| s.job = None),
                 Ok(Some(phone)) => self.done_with(this, phone),
-                Err(e) if doomed.is_some() => self.done(Err(format!(
+                Err(e) if doomed.is_some() => self.done(Err(say(
                     "The iPhone did not say if {} was deleted. Scan again. ({})",
-                    doomed.unwrap_or_default(),
-                    explain(&e)
+                    &[&doomed.unwrap_or_default(), &explain(&e)],
                 ))),
                 Err(e) => self.done_with(
                     this,
-                    Err(format!(
+                    Err(say(
                         "Could not read the iPhone. Unlock it and check the cable. ({})",
-                        explain(&e)
+                        &[&explain(&e)],
                     )),
                 ),
             }
@@ -751,14 +752,15 @@ impl Hands {
         let name = &this.name;
         self.job(Job::Deleting(name.clone()));
         if provider.udid != this.udid {
-            return Ok(Err(format!(
-                "{name} was not deleted: this is not the iPhone that was read."
+            return Ok(Err(not_deleted(
+                name,
+                "this is not the iPhone that was read",
             )));
         }
         let answer = match &this.what {
             What::App(id) => delete_app(provider, name, id).await?,
             What::Photo(photo) => delete_photo(provider, name, photo, known).await?,
-            What::File(_) => Err(format!("{name} was not deleted: it is not of an iPhone.")),
+            What::File(_) => Err(not_deleted(name, "it is not of an iPhone")),
         };
         if answer.is_ok() {
             self.change(|s| s.deleted = Some(this.clone()));
@@ -1002,9 +1004,7 @@ async fn delete_app(
         .as_ref()
         .is_none_or(|a| shown_name(id, &app_name(a)) != name)
     {
-        return Ok(Err(format!(
-            "{name} was not deleted: the iPhone does not have it like that any more. Scan again."
-        )));
+        return Ok(Err(not_deleted(name, CHANGED)));
     }
     let mut service = open::<InstallationProxyClient>(provider).await?;
     let answer = timeout(DELETE_WAIT, service.uninstall(id, None)).await;
@@ -1017,7 +1017,10 @@ async fn delete_app(
         Ok(Ok(())) => "it did not say why".into(),
         Err(_) => "it is taking too long: scan again to know if it did".into(),
     };
-    Ok(Err(format!("The iPhone did not delete {name}. ({why})")))
+    Ok(Err(say(
+        "The iPhone did not delete {}. ({})",
+        &[name, t(&why)],
+    )))
 }
 
 /// What the camera mode needs to find a file without a doubt.
@@ -1059,6 +1062,12 @@ async fn who(provider: &UsbmuxdProvider) -> Result<camera::Who, IdeviceError> {
     })
 }
 
+const CHANGED: &str = "the iPhone does not have it like that any more. Scan again";
+
+fn not_deleted(name: &str, why: &str) -> String {
+    say("{} was not deleted: {}.", &[name, t(why)])
+}
+
 /// The same, with a photo or a video of the camera roll.
 async fn delete_photo(
     provider: &UsbmuxdProvider,
@@ -1068,15 +1077,11 @@ async fn delete_photo(
 ) -> Result<Result<(), String>, IdeviceError> {
     let mut afc = open::<AfcClient>(provider).await?;
     if !still(&mut afc, photo).await? {
-        return Ok(Err(format!(
-            "{name} was not deleted: the iPhone does not have it like that any more. Scan again."
-        )));
+        return Ok(Err(not_deleted(name, CHANGED)));
     }
     let who = who(provider).await?;
     let Some(sought) = sought(&mut afc, &photo.path).await? else {
-        return Ok(Err(format!(
-            "{name} was not deleted: iOS does not let it be read."
-        )));
+        return Ok(Err(not_deleted(name, "iOS does not let it be read")));
     };
     let known = known.clone();
     let answer = tokio::task::spawn_blocking(move || {
@@ -1096,7 +1101,7 @@ async fn delete_photo(
     }
     let why = answer.err();
     let why = why.unwrap_or_else(|| "the iPhone said yes, but it is still there".into());
-    Ok(Err(format!("{name} was not deleted: {why}.")))
+    Ok(Err(not_deleted(name, &why)))
 }
 
 /// One of the apps that the person installed, if the iPhone has it now.

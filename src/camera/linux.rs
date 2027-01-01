@@ -9,6 +9,7 @@ use nusb::{
 };
 
 use super::{Ask, OK, Who, plain};
+use crate::words::say;
 
 pub const APPLE: u16 = 0x05ac;
 /// What the USB rules say that a camera is.
@@ -48,7 +49,10 @@ impl<L: Line> Session<L> {
         if answer == OK {
             Ok(me)
         } else {
-            Err(format!("it does not let it be read now, {answer:#x}"))
+            Err(say(
+                "it does not let it be read now, {}",
+                &[&format!("{answer:#x}")],
+            ))
         }
     }
 

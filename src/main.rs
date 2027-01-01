@@ -27,10 +27,12 @@ mod viewer;
 mod widgets;
 #[cfg(test)]
 mod window_tests;
+mod words;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    words::start();
     let mut window = egui::ViewportBuilder::default()
         .with_app_id("phonediskgrid")
         .with_inner_size([1160.0, 680.0])
