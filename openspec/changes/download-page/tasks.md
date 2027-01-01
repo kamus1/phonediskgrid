@@ -1,0 +1,8 @@
+- [ ] A page that is a grid of blocks, with a phone whose squares can be tapped, and its look is approved
+- [x] Pictures of the program with made-up data, made by a test
+- [x] The button gives the file of each system, and says what to do on a phone and on a Mac
+- [x] The Linux file is built on an older system, and opens on it and on a newer one
+  - Built on Arch it asked for glibc 2.44, which almost nobody has. Built on Ubuntu 22.04 it asks for 2.35
+  - It opened on Ubuntu 22.04 and 24.04, in containers with a screen that is not real
+- [ ] An action publishes the page, and the links give the files of the last version
+- [ ] By hand: download it from the page and open it, on a normal Windows PC and on Linux

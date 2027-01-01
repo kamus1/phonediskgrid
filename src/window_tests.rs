@@ -17,9 +17,20 @@ type Window = Harness<'static, App>;
 
 /// `phone` is what it shows, or None for the first screen.
 fn window(theme: Theme, size: Vec2, phone: Option<Phone>) -> (Window, UnboundedReceiver<Order>) {
+    window_at(1.0, theme, size, phone)
+}
+
+/// `scale` is how many pixels the screen has for each point.
+fn window_at(
+    scale: f32,
+    theme: Theme,
+    size: Vec2,
+    phone: Option<Phone>,
+) -> (Window, UnboundedReceiver<Order>) {
     let (link, orders) = Link::idle();
     let mut settings = Harness::builder()
         .with_size(size)
+        .with_pixels_per_point(scale)
         .with_theme(theme)
         .with_step_dt(1.0 / 60.0)
         .with_max_steps(200);
@@ -1117,4 +1128,153 @@ fn speed() {
     time("entering", &mut h, 45);
     h.key_press(Key::Escape);
     time("leaving", &mut h, 45);
+}
+
+/// An iPhone that is almost full, for the pictures of the page.
+fn full() -> Phone {
+    const M: u64 = 1_000_000;
+    let about = Details {
+        name: "Ana's iPhone".into(),
+        model: "iPhone 13".into(),
+        ios: "27.2.1".into(),
+        total: 128_000 * M,
+        free: 4_300 * M,
+        system: 10_200 * M,
+    };
+    let file = |i: u32, end: &str, size: u64| Media {
+        path: format!("/DCIM/10{}APPLE/IMG_{i:04}.{end}", i / 1000),
+        size,
+        exact: size,
+        modified: 1_796_000_000 - i * 7_001,
+    };
+    let videos = [
+        6_400, 4_100, 3_300, 2_600, 2_200, 1_900, 1_500, 1_300, 1_100, 900, 800, 700, 620, 540,
+        480, 400, 330, 260, 210, 160,
+    ];
+    let mut files: Vec<_> = (0..1400)
+        .map(|i| {
+            file(
+                i * 2,
+                "HEIC",
+                (2_000 + u64::from(i * 7919 % 7_000)) * M / 1000,
+            )
+        })
+        .collect();
+    files.extend(
+        (0..)
+            .zip(videos)
+            .map(|(i, size)| file(1843 - i * 74, "MOV", size * M)),
+    );
+    let apps = [
+        ("Genshin Impact", 3_900, 13_800, [122, 108, 200]),
+        ("WhatsApp", 210, 11_600, [37, 211, 102]),
+        ("Spotify", 190, 7_400, [30, 215, 96]),
+        ("TikTok", 420, 5_200, [238, 29, 82]),
+        ("Netflix", 120, 4_300, [229, 9, 20]),
+        ("Instagram", 310, 2_900, [214, 41, 118]),
+        ("Telegram", 180, 2_600, [42, 171, 238]),
+        ("YouTube", 280, 1_700, [255, 0, 0]),
+        ("Google Maps", 260, 1_100, [52, 168, 83]),
+        ("Duolingo", 160, 400, [88, 204, 2]),
+    ];
+    let colors = apps
+        .iter()
+        .map(|(name, .., color)| ((*name).into(), *color));
+    let sizes: Vec<_> = apps
+        .iter()
+        .map(|(name, app, data, _)| AppSize {
+            id: (*name).into(),
+            name: (*name).into(),
+            app: app * M,
+            data: data * M,
+            app_path: format!("/private/var/containers/Bundle/Application/{name}.app"),
+            data_path: String::new(),
+        })
+        .collect();
+    let mut phone = from_cable(about, &files, &sizes, colors.collect());
+    phone.installed = Some(Installed::new("one", &[]));
+    phone
+}
+
+/// A lake at sunset, that nobody took.
+fn landscape() -> ColorImage {
+    let (wide, high) = (480, 360);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        let c: [u8; 3] = std::array::from_fn(|i| (a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0)) as u8);
+        Color32::from_rgb(c[0], c[1], c[2])
+    };
+    let sky = |y: f32| mix([64.0, 92.0, 158.0], [255.0, 178.0, 122.0], y * 1.7);
+    let hill = |x: f32, at: f32, high: f32, turn: f32| {
+        at - high * ((x * turn).sin() * 0.6 + (x * turn * 2.3 + 1.0).sin() * 0.4)
+    };
+    let mut pixels = vec![];
+    for y in 0..high {
+        for x in 0..wide {
+            let (x, y) = (x as f32 / wide as f32, y as f32 / high as f32);
+            let seen = if y < 0.62 { y } else { 1.24 - y };
+            let sun = ((x - 0.64) * 1.33).hypot(seen - 0.4) < 0.07;
+            let color = if y > 0.9 - 0.1 * x + 0.01 * (x * 40.0).sin() {
+                Color32::from_rgb(24, 34, 48)
+            } else if seen > hill(x, 0.56, 0.05, 9.0) {
+                Color32::from_rgb(48, 62, 96)
+            } else if seen > hill(x, 0.46, 0.09, 6.0) {
+                Color32::from_rgb(98, 96, 140)
+            } else if sun {
+                Color32::from_rgb(255, 236, 196)
+            } else {
+                sky(seen)
+            };
+            // The water is darker, and it moves.
+            let wave = y >= 0.62 && ((y * 300.0).sin() + (x * 30.0 + y * 90.0).sin()) > 1.1;
+            let light = if wave { 0.95 } else { 0.8 };
+            pixels.push(if y < 0.62 {
+                color
+            } else {
+                color.gamma_multiply(light).to_opaque()
+            });
+        }
+    }
+    ColorImage::new([wide, high], pixels)
+}
+
+/// With SHOTS=<folder> it makes the pictures that the page has.
+#[test]
+fn the_pictures_of_the_page() {
+    let open = || {
+        let (mut h, orders) = window_at(2.0, Theme::Dark, vec2(1180.0, 740.0), Some(full()));
+        h.state_mut().link.status().cable = Cable::Ready;
+        h.state_mut().link.status().udid = "one".into();
+        h.run();
+        (h, orders)
+    };
+    let (mut h, _orders) = open();
+    shot(&mut h, "page-grid");
+    h.get_by_label("List").click();
+    h.run();
+    for name in ["Photos and videos", "Videos"] {
+        h.get_by_label(&format!("Open {name}")).click();
+        h.run();
+    }
+    h.hover_at(eframe::egui::pos2(1178.0, 738.0));
+    h.run();
+    shot(&mut h, "page-list");
+
+    let (mut h, _orders) = open();
+    h.get_by_label("Biggest files").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "101APPLE/IMG_1843.MOV")
+        .click();
+    h.run_steps(8);
+    for wanted in h.state().link.desk.wanted() {
+        h.state().link.desk.give(wanted, Some(landscape()));
+    }
+    h.run_steps(40);
+    shot(&mut h, "page-video");
+    if camera::AVAILABLE {
+        options(&mut h, "101APPLE/IMG_1843.MOV");
+        shot(&mut h, "page-menu");
+        h.get_by_label("Delete IMG_1843.MOV…").click();
+        h.run_steps(40);
+        shot(&mut h, "page-question");
+    }
 }

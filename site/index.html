@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PhoneDiskGrid</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="See what fills your iPhone or Android as a grid of coloured squares, and delete what you do not need. For Windows and Linux.">
+<meta name="theme-color" content="#191918">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon.svg">
+<style>
+@font-face{font-family:Rubik;src:url(rubik.woff2) format("woff2");font-weight:400 800;font-display:swap}
+:root{--ground:#191918;--panel:#262625;--ink:#191918;--pale:#f4f4f2;--blue:#2370cd;--sky:#6aabf1;--orange:#f47230;--green:#00b894;--grey:#9a9a96}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--ground);color:var(--pale);font:17px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit;text-underline-offset:3px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(42px,6.4vw,84px);line-height:.98;font-weight:700;letter-spacing:-.025em;text-wrap:balance}
+h2{font-size:clamp(28px,3.1vw,42px);line-height:1.06;font-weight:650;letter-spacing:-.015em;text-wrap:balance}
+h3{font-size:21px;line-height:1.25;font-weight:600}
+:focus-visible{outline:3px solid #fff;outline-offset:3px}
+
+main{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px;max-width:1480px;margin:auto;padding:10px}
+.block{border-radius:24px;padding:clamp(22px,3vw,44px);overflow:hidden;position:relative}
+.block p{max-width:34em;margin-top:14px;text-wrap:pretty}
+
+/* The first block */
+.hero{grid-column:1/-1;background:var(--blue);color:#fff;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,4vw,70px);min-height:min(840px,calc(100svh - 20px));padding-block:28px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:19px}
+.words{display:flex;flex-direction:column;padding-bottom:clamp(28px,4vw,52px)}
+.words h1{margin-top:auto}
+.words>p{font-size:clamp(18px,1.5vw,21px);margin-top:22px}
+.gets{display:flex;flex-wrap:wrap;gap:10px;margin-top:30px}
+.get{display:inline-flex;align-items:center;min-height:54px;padding:0 24px;border-radius:14px;font-weight:600;text-decoration:none;background:#fff;color:var(--ink);transition:transform .15s}
+.get.less{background:#ffffff26;color:#fff}
+.get:hover{transform:translateY(-2px)}
+.words .note{font-size:16px;margin-top:16px;margin-bottom:auto}
+
+.stage{display:flex;flex-direction:column;align-items:center;justify-content:flex-end}
+.phone{width:min(100%,356px);height:min(720px,calc(100svh - 110px));min-height:560px;margin-bottom:-26px;padding:12px;border-radius:58px;background:#0d0d0d;box-shadow:0 0 0 2px #45494f,0 0 0 5px #101214,-34px 30px 0 0 #1a5aa8}
+.screen{height:100%;border-radius:47px;overflow:hidden;background:var(--ground);display:flex;flex-direction:column}
+.top{flex:none;display:flex;justify-content:space-between;align-items:baseline;padding:20px 24px 10px;font-size:15px}
+.top b{font-size:21px;font-weight:650;font-variant-numeric:tabular-nums}
+.top button{font:inherit;color:#fff;background:#ffffff1f;border:0;border-radius:10px;min-height:32px;padding:0 12px;cursor:pointer}
+.top button[hidden]{display:block;visibility:hidden}
+#grid{position:relative;flex:1;margin:0 8px 24px}
+#grid button{position:absolute;left:0;top:0;border:0;border-radius:9px;padding:8px 9px;text-align:left;font:600 14px/1.2 Rubik,system-ui,sans-serif;color:var(--ink);overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;cursor:pointer;transition:left .45s cubic-bezier(.2,.8,.2,1),top .45s cubic-bezier(.2,.8,.2,1),width .45s cubic-bezier(.2,.8,.2,1),height .45s cubic-bezier(.2,.8,.2,1),opacity .25s,scale .25s,filter .15s}
+#grid button small{font-size:13px;font-weight:400}
+#grid button:hover:not([aria-disabled=true]){filter:brightness(1.12)}
+#grid button.gone{opacity:0;scale:.4;pointer-events:none}
+#grid button[aria-disabled=true]{cursor:default;background-image:repeating-linear-gradient(135deg,#0000 0 7px,#0000001a 7px 9px)}
+.stage .hint{margin:0 0 20px;font-size:16px;text-align:center}
+
+/* The others */
+.window{grid-column:1/-1;background:var(--panel);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.6fr);gap:clamp(20px,3vw,48px);align-items:center}
+.window img{border-radius:12px;box-shadow:0 0 0 1px #ffffff1c}
+.window small{display:block;margin-top:18px;color:#b9b9b4;font-size:15px}
+.see{grid-column:span 7;background:var(--sky);color:var(--ink)}
+.bin{grid-column:span 5;background:var(--orange);color:var(--ink)}
+.see,.bin,.list{display:flex;flex-direction:column;padding-bottom:0}
+.see img,.bin img,.list img{margin-top:auto;border-radius:14px 14px 0 0}
+.see .pic,.bin .pic,.list .pic{margin-top:30px;display:flex;justify-content:center;flex:1;align-items:flex-end}
+.list{grid-column:span 7;background:var(--green);color:var(--ink)}
+.safe{grid-column:span 5;background:var(--panel);display:flex;flex-direction:column}
+.safe ul{list-style:none;margin:auto 0 0;padding:30px 0 0;display:grid;gap:10px}
+.safe li{padding:16px 18px;border-radius:14px;background:#ffffff12}
+.limits{grid-column:1/-1;background:var(--grey);color:var(--ink);background-image:repeating-linear-gradient(135deg,#0000 0 14px,#0000000d 14px 18px)}
+table{width:100%;border-collapse:collapse;margin-top:26px}
+th,td{text-align:left;vertical-align:top;padding:14px 18px 14px 0;border-top:1px solid #0000003d;width:38%}
+th:first-child{width:24%}
+thead th{border:0;font-size:21px}
+th{font-weight:600}
+.start{grid-column:1/-1;background:var(--pale);color:var(--ink)}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,48px);margin-top:30px}
+.steps p{margin-top:8px}
+.start .get{background:var(--blue);color:#fff}
+.steps .gets{margin-top:18px}
+kbd{font:600 .95em Rubik,system-ui,sans-serif;background:#0000001a;border-radius:6px;padding:1px 7px;white-space:nowrap}
+footer{max-width:1480px;margin:auto;padding:18px clamp(24px,3vw,54px) 40px;display:flex;flex-wrap:wrap;gap:8px 28px;color:#b9b9b4;font-size:16px}
+
+@media(max-width:960px){
+  .see,.bin,.list,.safe{grid-column:1/-1}
+  .window{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:760px){
+  main{gap:8px;padding:8px}
+  .hero{grid-template-columns:minmax(0,1fr);min-height:0}
+  .words{padding-bottom:0}.words h1{margin-top:40px}
+  .phone{height:600px;box-shadow:0 0 0 2px #45494f,0 0 0 5px #101214,-20px 24px 0 0 #1a5aa8}
+  .steps{grid-template-columns:minmax(0,1fr)}
+  .window.block{padding-inline:12px}.window .say{padding-inline:10px}
+  thead{display:none}tr{display:grid;padding-block:14px;border-top:1px solid #0000003d}
+  tbody th,tbody td{display:block;width:auto!important;border:0;padding:3px 0}
+  tbody th{font-size:19px}td::before{content:attr(data-of) ": ";font-weight:600}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<main>
+  <section class="block hero">
+    <div class="words">
+      <div class="brand"><img src="icon.svg" alt="" width="38" height="38">PhoneDiskGrid</div>
+      <h1>See what fills your phone</h1>
+      <p>Plug in an iPhone or an Android. Every app, photo and video becomes a square, and the big ones are what takes your space.</p>
+      <div class="gets" id="gets">
+        <a class="get" id="windows" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-windows.exe">Download for Windows</a>
+        <a class="get less" id="linux" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-linux.tar.gz">Download for Linux</a>
+      </div>
+      <p class="note" id="note">Free, without an account. Nothing leaves your computer.</p>
+    </div>
+    <div class="stage">
+      <p class="hint" id="hint" aria-live="polite">Tap a square to free its space</p>
+      <div class="phone"><div class="screen">
+        <div class="top"><span><b id="free">4.3 GB</b> free</span><button id="back" hidden>Put back</button></div>
+        <div id="grid" role="group" aria-label="A made-up phone"></div>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="block window">
+    <div class="say">
+      <h2>The whole phone in one window</h2>
+      <p>Go into a square to see what is inside. Each app has its own colour, and the grey ones are the system.</p>
+      <small>This phone is made up, like all the ones on this page.</small>
+    </div>
+    <img src="grid.webp" width="2360" height="1480" alt="The window of the program, with apps, photos, videos and the system of an iPhone as coloured squares">
+  </section>
+
+  <section class="block see">
+    <h2>Know which video it is</h2>
+    <p>IMG_1843 says nothing. Click it and look at it, with its date and where it is on the phone.</p>
+    <div class="pic"><img src="video.webp" width="1560" height="1190" loading="lazy" alt="The biggest video is chosen in the grid, and next to it there is its picture"></div>
+  </section>
+  <section class="block bin">
+    <h2>Delete it right there</h2>
+    <p>It always asks first. After that it is gone at once and cannot be recovered, so look at the picture first.</p>
+    <div class="pic"><img src="question.webp" width="1040" height="960" loading="lazy" alt="The question before deleting a video: its picture, its size, and the buttons Cancel and Delete"></div>
+  </section>
+
+  <section class="block list">
+    <h2>Or as a list</h2>
+    <p>Folders that open in place, sorted by size, by share or by date.</p>
+    <div class="pic"><img src="list.webp" width="1660" height="880" loading="lazy" alt="The same phone as a list, with columns for size, share, items and date"></div>
+  </section>
+  <section class="block safe">
+    <h2>Your files stay yours</h2>
+    <p>The program talks to the phone over the cable, and to nobody else.</p>
+    <ul>
+      <li>Nothing to install on the phone</li>
+      <li>No developer options, no jailbreak</li>
+      <li>It only reads, until you ask it to delete something</li>
+    </ul>
+  </section>
+
+  <section class="block start" id="start">
+    <h2>From here to your first scan</h2>
+    <div class="steps">
+      <div><h3>Download it</h3>
+        <p>On Windows it is a single file. On Linux, unpack it first.</p>
+        <div class="gets"><a class="get" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-windows.exe">Windows</a><a class="get" href="https://github.com/kamus1/phonediskgrid/releases/latest/download/PhoneDiskGrid-linux.tar.gz">Linux</a></div>
+      </div>
+      <div><h3>Open it</h3>
+        <p>Windows can warn that it does not know the program, because it is not signed. Choose <kbd>More info</kbd> and then <kbd>Run anyway</kbd>.</p>
+        <p>For an iPhone it also needs “Apple Devices” from the Microsoft Store, or iTunes. On Linux, <kbd>usbmuxd</kbd>.</p>
+      </div>
+      <div><h3>Plug the phone in</h3>
+        <p><b>iPhone:</b> unlock it, and tap <kbd>Trust</kbd> if it asks.</p>
+        <p><b>Android:</b> unlock it, tap the notification about USB and choose <kbd>File transfer</kbd>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block limits">
+    <h2>What each phone lets a computer see</h2>
+    <table>
+      <thead><tr><th></th><th>iPhone</th><th>Android</th></tr></thead>
+      <tbody>
+        <tr><th>Photos and videos</th><td data-of="iPhone">One by one</td><td data-of="Android">One by one. Videos have no picture</td></tr>
+        <tr><th>Apps</th><td data-of="iPhone">The size of each one, and of its data</td><td data-of="Android">Only the files that they keep outside of their private folder</td></tr>
+        <tr><th>System</th><td data-of="iPhone">Grey blocks. With the report that an iPhone can make for Apple, every file</td><td data-of="Android">A grey block, together with the apps</td></tr>
+        <tr><th>What it can delete</th><td data-of="iPhone">Apps, photos and videos</td><td data-of="Android">Any file that it sees, one by one</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+<footer><span>PhoneDiskGrid</span><a href="https://github.com/kamus1/phonediskgrid">Source code</a><span>Not made by Apple, nor by Google.</span></footer>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+
+  // The file for this computer goes first.
+  const agent = navigator.userAgent, touch = navigator.maxTouchPoints > 1;
+  const phone = /Android|iPhone|iPad/.test(agent) || (/Macintosh/.test(agent) && touch);
+  if (phone) {
+    $("note").textContent = "It runs on a computer with Windows or Linux: open this page there.";
+    $("windows").classList.add("less");
+  } else if (/Macintosh/.test(agent)) {
+    $("note").textContent = "It is only for Windows and Linux.";
+    $("windows").classList.add("less");
+  } else if (/Linux|X11/.test(agent)) {
+    $("gets").prepend($("linux"));
+    $("linux").classList.remove("less");
+    $("windows").classList.add("less");
+  }
+
+  // A made-up phone, in GB. What has no colour cannot be deleted.
+  const TOTAL = 128;
+  const all = [
+    ["System", 29.2], ["Genshin Impact", 17.7, "#8b7cd8"], ["WhatsApp", 11.8, "#3ad36b"],
+    ["Photos", 7.7, "#6aabf1"], ["Spotify", 7.6, "#2fc566"], ["Concert.mov", 6.4, "#4a90e2"],
+    ["TikTok", 5.6, "#ee4d6a"], ["Netflix", 4.4, "#e8544a"], ["Beach.mov", 4.1, "#4a90e2"],
+    ["Birthday.mov", 3.3, "#4a90e2"], ["Instagram", 3.2, "#e0529a"], ["Telegram", 2.8, "#35aef0"],
+    ["Trip.mov", 2.6, "#4a90e2"], ["Snow.mov", 2.2, "#4a90e2"], ["YouTube", 2, "#f2604c"],
+    ["Other videos", 11.3, "#5b9ce6"], ["Google Maps", 1.4, "#45b866"], ["Duolingo", 0.4, "#7bd13a"],
+  ].sort((a, b) => b[1] - a[1]).map(([name, size, color]) => ({name, size, color, here: true}));
+  const grid = $("grid");
+
+  for (const it of all) {
+    it.at = document.createElement("button");
+    it.at.style.background = it.color || "#9a9a96";
+    it.at.append(it.name, document.createElement("small"));
+    it.at.lastChild.textContent = it.size + " GB";
+    it.at.setAttribute("aria-label", it.color ? `Delete ${it.name}, ${it.size} GB` : `${it.name}, ${it.size} GB`);
+    if (!it.color) it.at.setAttribute("aria-disabled", "true");
+    it.at.onclick = () => {
+      if (!it.color) return say("The system cannot be deleted");
+      it.here = false;
+      say(`${it.size} GB more`);
+      draw();
+    };
+    grid.append(it.at);
+  }
+
+  const say = words => { $("hint").textContent = words; };
+
+  // Rows of squares along the short side, as long as they get closer to real squares.
+  function rows(items, x, y, w, h) {
+    const sum = list => list.reduce((s, i) => s + i.size, 0);
+    while (items.length) {
+      const unit = w * h / sum(items), side = Math.min(w, h);
+      const worst = list => {
+        const thick = sum(list) * unit / side;
+        return Math.max(...list.map(i => { const long = i.size * unit / thick; return Math.max(long / thick, thick / long); }));
+      };
+      let n = 1;
+      while (n < items.length && worst(items.slice(0, n + 1)) <= worst(items.slice(0, n))) n++;
+      const row = items.slice(0, n), thick = sum(row) * unit / side;
+      let at = 0;
+      for (const i of row) {
+        const long = i.size * unit / thick;
+        i.box = w < h ? [x + at, y, long, thick] : [x, y + at, thick, long];
+        at += long;
+      }
+      if (w < h) { y += thick; h -= thick; } else { x += thick; w -= thick; }
+      items = items.slice(n);
+    }
+  }
+
+  function draw() {
+    const here = all.filter(i => i.here), used = here.reduce((s, i) => s + i.size, 0);
+    const w = grid.clientWidth, h = grid.clientHeight, high = h * used / TOTAL;
+    rows(here, 0, h - high, w, high);
+    for (const i of all) {
+      i.at.classList.toggle("gone", !i.here);
+      i.at.tabIndex = i.here ? 0 : -1;
+      if (!i.here) continue;
+      const [x, y, bw, bh] = i.box, s = i.at.style;
+      s.left = x + 1.5 + "px"; s.top = y + 1.5 + "px"; s.width = bw - 3 + "px"; s.height = bh - 3 + "px";
+      // Words only where they fit.
+      const long = Math.max(...i.name.split(" ").map(p => p.length)) * 8.6 + 18;
+      s.fontSize = bw > 150 && bh > 90 ? "19px" : "";
+      s.color = bw > long && bh > 44 ? "" : "transparent";
+    }
+    $("free").textContent = (TOTAL - used).toFixed(1) + " GB";
+    $("back").hidden = here.length === all.length;
+  }
+
+  $("back").onclick = () => {
+    for (const i of all) i.here = true;
+    say("Tap a square to free its space");
+    draw();
+  };
+  const watch = new ResizeObserver(draw);
+  watch.observe(grid);
+}
+</script>
+</body>
+</html>

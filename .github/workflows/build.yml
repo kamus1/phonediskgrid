@@ -15,14 +15,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: linux, runner: ubuntu-latest, file: PhoneDiskGrid-linux.tar.gz }
+          # A program for Linux only opens on systems as new as the one where it was made, or newer.
+          - { system: linux, runner: ubuntu-latest, container: "ubuntu:22.04", file: PhoneDiskGrid-linux.tar.gz }
           - { system: windows, runner: windows-latest, file: PhoneDiskGrid-windows.exe }
           - { system: mac, runner: macos-latest, file: PhoneDiskGrid-mac.zip }
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    # Nobody has tried it on a Mac yet, and it should not stop the others.
+    continue-on-error: ${{ matrix.system == 'mac' }}
     defaults:
       run:
         shell: bash
     steps:
+      - name: What the older Linux does not have
+        if: matrix.system == 'linux'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc git libc6-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2

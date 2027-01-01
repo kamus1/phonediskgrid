@@ -13,7 +13,7 @@ Open the program and plug the phone in. It scans by itself.
 |---|---|---|---|
 | Windows | `PhoneDiskGrid-windows.exe` | If Windows warns that it does not know the program: "More info", "Run anyway" | "Apple Devices" from the Microsoft Store, or iTunes |
 | Mac | `PhoneDiskGrid-mac.zip`: unpack it and open the app | If macOS blocks it: System Settings › Privacy & Security › "Open Anyway" | Nothing |
-| Linux | `PhoneDiskGrid-linux.tar.gz`: unpack it and open the program | | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
+| Linux | `PhoneDiskGrid-linux.tar.gz`: unpack it and open the program. For Ubuntu 22.04, Debian 12 and newer | | `usbmuxd` (Arch: `sudo pacman -S usbmuxd`) |
 
 The warnings of the first time are because the program is not signed, which has to be paid for.
 
@@ -40,4 +40,6 @@ With an iPhone plugged in, `cargo test -- --ignored --nocapture real_iphone` sca
 
 The `Build` action makes the files for the three systems: by hand from GitHub, or with a tag like `v0.1.0`, which also publishes them.
 
-The font is [Inter](https://rsms.me/inter/), under the licence in `assets/Inter-LICENSE.txt`.
+The page to download it is the folder `site`: open `site/index.html` to see it. `sh site/pictures.sh` makes its pictures again, and the `Page` action, by hand, publishes it.
+
+The font of the program is [Inter](https://rsms.me/inter/), under the licence in `assets/Inter-LICENSE.txt`. The one of the page is [Rubik](https://github.com/googlefonts/rubik), under the one in `site/rubik-license.txt`.
