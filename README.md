@@ -43,6 +43,8 @@ The `Build` action makes the files for the three systems: by hand from GitHub, o
 
 The page to download it is the folder `site`: open `site/index.html` to see it. `sh site/pictures.sh` makes its pictures again, and the `Page` action, by hand, publishes it.
 
+The code is under the [MIT licence](LICENSE).
+
 The photos and the videos are understood by [FFmpeg](https://ffmpeg.org/), under the LGPL 2.1: `film/ffmpeg.sh` has its version and how it is built.
 
 The font of the program is [Inter](https://rsms.me/inter/), under the licence in `assets/Inter-LICENSE.txt`. The one of the page is [Rubik](https://github.com/googlefonts/rubik), under the one in `site/rubik-license.txt`.
