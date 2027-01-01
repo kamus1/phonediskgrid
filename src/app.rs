@@ -344,7 +344,7 @@ impl App {
             ui.set_width(470.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.label(RichText::new(t("Full report")).font(strong(18.0)));
-            let words = "Apple makes it on the iPhone. It takes 20 minutes and 2 GB.";
+            let words = "Apple makes it on the iPhone.";
             ui.label(RichText::new(t(words)).font(text(13.5)).color(p.muted));
             ui.add_space(4.0);
             for (i, step) in [
@@ -431,6 +431,10 @@ impl eframe::App for App {
             };
             if let Some(this) = viewer.show(ui, &outside, p) {
                 ask = Some(Ask::Delete(this));
+            }
+            if let Some(r) = self.viewer.as_ref().and_then(|v| v.inside.clone()) {
+                let menu = egui::Popup::menu(&r).gap(6.0);
+                menu.show(|ui| ask = ask.take().or(self.report_menu(ui, &now, p)));
             }
         } else {
             egui::CentralPanel::default()

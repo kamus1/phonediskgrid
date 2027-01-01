@@ -472,10 +472,12 @@ pub fn from_cable(about: Details, files: &[Media], apps: &[AppSize], colors: Col
     }
     s.ios(about.system);
     let used = about.total.saturating_sub(about.free);
-    let rest = if about.system > 0 {
-        "System Data and others"
-    } else {
-        "iOS and System Data"
+    // Its chats are not in the size of the app, and they can be most of what is left.
+    let chats = apps.iter().any(|a| a.name.starts_with("WhatsApp"));
+    let rest = match about.system {
+        0 => "iOS and System Data",
+        _ if chats => "WhatsApp, iCloud Drive and system",
+        _ => "System Data and others",
     };
     s.finish(about, used, rest, Source::Cable)
 }

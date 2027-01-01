@@ -1,6 +1,6 @@
 [package]
 name = "phonediskgrid"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "See what fills your phone, as a grid of coloured squares"
 license = "MIT"

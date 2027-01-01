@@ -51,7 +51,7 @@ On the phone, tap **Trust** (iPhone), or the USB notification and **File transfe
 - The program is not signed, so Windows warns you:
   - Edge: **···**, **Keep**, **Show more**, **Keep anyway**.
   - When you open it: **More info**, **Run anyway**.
-- The system is a single grey square. On an iPhone, **Full report** shows what is inside.
+- On an iPhone, the chats of WhatsApp, iCloud Drive and the system are a single grey square. **See what is inside** opens it, with a report that Apple makes.
 
 ## More
 

@@ -4,7 +4,7 @@ What the [README](../README.md) leaves out.
 
 ## What it shows
 
-- **Scan over the cable:** photos and videos one by one, and the size of each app and of its data. System Data is a single block, because iOS does not show more than that.
+- **Scan over the cable:** photos and videos one by one, and the size of each app and of its data. The chats of WhatsApp, iCloud Drive and System Data are a single block, because iOS does not show more than that.
 - **Android:** every file of the shared storage and of the memory card, with the ones of each app together. The apps, their private data and the system are a single block, because Android does not show them to a computer.
 - **Full report:** every file in Apple's "Disk Space Diagnostics" report, with those in System Data. The program explains how to make one, and opens it from the iPhone or from a file. On Windows it can also be dropped on the window.
 

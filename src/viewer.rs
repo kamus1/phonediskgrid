@@ -17,7 +17,7 @@ use crate::{
     phone::Doomed,
     pictures::{Album, Picture, Wanted},
     theme::{Palette, strong, text},
-    tree::{Id, Kind, Phone, ROOT, Tree, date_text, percent_text, size_text},
+    tree::{Id, Kind, Phone, ROOT, Source, Tree, date_text, percent_text, size_text},
     widgets::{self, describe, elided},
     words::{say, t},
 };
@@ -76,6 +76,8 @@ pub struct Viewer {
     motion: Option<(f64, Motion)>,
     menu: Option<Menu>,
     question: Option<Question>,
+    /// The button for the full report, on the block that only it can open.
+    pub inside: Option<Response>,
 }
 
 impl Viewer {
@@ -103,6 +105,7 @@ impl Viewer {
             motion: None,
             menu: None,
             question: None,
+            inside: None,
         };
         if let Some(before) = before.filter(|b| b.phone.name == me.phone.name) {
             let (old, new) = (&before.phone.tree, &me.phone.tree);
@@ -567,6 +570,18 @@ impl Viewer {
                 let line = Stroke::new(2.0, p.ink);
                 painter.rect_stroke(tile.rect, round(tile.rect), line, StrokeKind::Inside);
             }
+            let hidden = layout.tiles.iter().find(|t| {
+                let size = t.rect.size();
+                tree[t.id].kind == Kind::Rest && size.x > 170.0 && size.y > 96.0
+            });
+            if let Some(tile) = hidden.filter(|_| self.phone.source == Source::Cable) {
+                let room = tile
+                    .rect
+                    .with_min_y(tile.rect.top() + 54.0)
+                    .shrink2(vec2(10.0, 0.0));
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(room));
+                self.inside = Some(widgets::button(&mut ui, "See what is inside", false, p));
+            }
         }
         let over_id = over.map(|t| t.id);
         if self.over_map != over_id {
@@ -748,6 +763,7 @@ fn way(ui: &mut Ui, step: &Step, p: &Palette) {
 impl Viewer {
     /// Draws everything. Returns what has to be deleted.
     pub fn show(&mut self, ui: &mut Ui, outside: &Outside, p: &Palette) -> Option<Doomed> {
+        self.inside = None;
         let back = !egui::Popup::is_any_open(ui.ctx())
             && self.question.is_none()
             && ui.input(|i| {

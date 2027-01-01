@@ -782,6 +782,48 @@ fn the_note_of_the_grey_block_says_what_it_is() {
     shot(&mut h, "hover-grey-dark");
 }
 
+/// The chats of WhatsApp are not in the size of the app, and nobody would look for them there.
+#[test]
+fn the_grey_block_says_what_it_has_and_opens_the_full_report() {
+    const M: u64 = 1_000_000;
+    let about = Details {
+        name: "Ana's iPhone".into(),
+        total: 128_000 * M,
+        free: 3_000 * M,
+        system: 8_000 * M,
+        ..Default::default()
+    };
+    let files = [Media {
+        path: "/DCIM/100APPLE/IMG_0001.MOV".into(),
+        size: 21_000 * M,
+        exact: 21_000 * M,
+        modified: 1_790_000_000,
+    }];
+    let apps = ["WhatsApp", "Spotify"].map(|name| AppSize {
+        id: name.into(),
+        name: name.into(),
+        app: 400 * M,
+        data: 9_000 * M,
+        app_path: format!("/private/var/containers/Bundle/Application/{name}.app"),
+        data_path: String::new(),
+    });
+    let phone = from_cable(about, &files, &apps, Default::default());
+    let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(phone));
+    assert!(
+        h.query_all_by_label("WhatsApp, iCloud Drive and system")
+            .next()
+            .is_some()
+    );
+    shot(&mut h, "grey-block-dark");
+    h.get_by_label("See what is inside").click();
+    h.run();
+    shot(&mut h, "grey-block-menu-dark");
+    h.get_by_label("How to make one").click();
+    h.run();
+    h.get_by_label("Apple makes it on the iPhone.");
+    shot(&mut h, "grey-block-steps-dark");
+}
+
 #[test]
 fn what_cannot_be_deleted_says_why() {
     let (mut h, _orders) = among_apps(Theme::Light);
@@ -1480,10 +1522,10 @@ fn full() -> Phone {
     );
     let apps = [
         ("Game", 3_900, 13_800, [122, 108, 200]),
-        ("WhatsApp", 210, 11_600, [37, 211, 102]),
+        ("Netflix", 120, 11_600, [229, 9, 20]),
         ("Spotify", 190, 7_400, [30, 215, 96]),
         ("TikTok", 420, 5_200, [238, 29, 82]),
-        ("Netflix", 120, 4_300, [229, 9, 20]),
+        ("Discord", 210, 4_300, [88, 101, 242]),
         ("Instagram", 310, 2_900, [214, 41, 118]),
         ("Telegram", 180, 2_600, [42, 171, 238]),
         ("YouTube", 280, 1_700, [255, 0, 0]),

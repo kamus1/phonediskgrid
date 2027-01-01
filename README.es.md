@@ -51,7 +51,7 @@ En el teléfono, toca **Confiar** (iPhone), o la notificación de USB y **Transf
 - El programa no está firmado, así que Windows te advierte:
   - Edge: **···**, **Conservar**, **Mostrar más**, **Conservar de todos modos**.
   - Al abrirlo: **Más información**, **Ejecutar de todas formas**.
-- El sistema es un solo cuadro gris. En un iPhone, **Informe completo** muestra qué hay dentro.
+- En un iPhone, los chats de WhatsApp, iCloud Drive y el sistema son un solo cuadro gris. **Ver qué hay dentro** lo abre, con un informe que hace Apple.
 
 ## Más
 

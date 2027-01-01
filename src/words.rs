@@ -125,6 +125,7 @@ const TABLE: &[(&str, &str)] = &[
     ("Settings", "Configuración"),
     ("Language", "Idioma"),
     ("Full report", "Informe completo"),
+    ("See what is inside", "Ver qué hay dentro"),
     ("Scan again", "Analizar de nuevo"),
     ("Scan", "Analizar"),
     ("Example", "Ejemplo"),
@@ -149,7 +150,7 @@ const TABLE: &[(&str, &str)] = &[
     ("free", "libres"),
 
     // How to make a report.
-    ("Apple makes it on the iPhone. It takes 20 minutes and 2 GB.", "Lo hace Apple en el iPhone. Tarda 20 minutos y ocupa 2 GB."),
+    ("Apple makes it on the iPhone.", "Lo hace Apple en el iPhone."),
     ("In Safari, sign in at developer.apple.com/feedback-assistant/profiles-and-logs", "En Safari, inicia sesión en developer.apple.com/feedback-assistant/profiles-and-logs"),
     ("Tap Profile in \"Disk Space Diagnostics (FSMetadata)\" for iOS", "Toca Profile en \"Disk Space Diagnostics (FSMetadata)\" para iOS"),
     ("Settings › Profile Downloaded › Install", "Configuración › Perfil descargado › Instalar"),
@@ -225,6 +226,7 @@ const TABLE: &[(&str, &str)] = &[
     ("Apps", "Apps"),
     ("System Data", "Datos del sistema"),
     ("System Data and others", "Datos del sistema y otros"),
+    ("WhatsApp, iCloud Drive and system", "WhatsApp, iCloud Drive y sistema"),
     ("iOS and System Data", "iOS y datos del sistema"),
     ("Other files", "Otros archivos"),
     ("Apps and system", "Apps y sistema"),

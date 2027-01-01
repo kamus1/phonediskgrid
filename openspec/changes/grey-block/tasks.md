@@ -1,0 +1,5 @@
+- [x] The grey block says that the chats of WhatsApp and iCloud Drive are in it, and has a button to see what is inside
+  - With many chats it is the biggest block of all, and its name was only "System Data and others"
+- [x] The steps of the full report do not say how long it takes nor how much space it needs: it was never measured
+  - The 20 minutes came from a guide about another iPhone. On an iPhone 13 it was about 2 minutes, and 19 MB
+- [ ] By hand: open the full report of an iPhone whose grey block is the biggest one
