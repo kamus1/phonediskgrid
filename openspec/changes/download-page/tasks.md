@@ -1,4 +1,7 @@
-- [ ] A page that is a grid of blocks, with a phone whose squares can be tapped, and its look is approved
+- [ ] A page with one idea in each part and a phone whose squares can be pressed, and its look is approved
+  - The first one was a grid of blocks of many colours, and they took the attention away from the phone
+  - Real 3D pieces had saw edges in the windows of Firefox, and looked flat in WebKit: the thickness is drawn now
+  - All the squares can be pressed in Chromium, Firefox and WebKit, with the mouse, with a finger and with the keyboard
 - [x] Pictures of the program with made-up data, made by a test
 - [x] The button gives the file of each system, and says what to do on a phone and on a Mac
 - [x] The Linux file is built on an older system, and opens on it and on a newer one

@@ -138,18 +138,18 @@ const SMALL: Vec2 = vec2(760.0, 480.0);
 #[test]
 fn enter_with_a_click_and_go_back_with_escape() {
     let (mut h, _orders) = window(Theme::Dark, NORMAL, Some(example(1)));
-    assert!(h.query_by_label("Genshin Impact").is_none());
+    assert!(h.query_by_label("Game").is_none());
     h.get_all_by_label("Apps").next().unwrap().click();
     h.run();
-    h.get_by_label("Genshin Impact").click();
+    h.get_by_label("Game").click();
     h.run();
     assert!(h.query_by_label("Data").is_some());
     h.key_press(Key::Escape);
     h.run();
-    h.get_by_label("Genshin Impact");
+    h.get_by_label("Game");
     h.key_press(Key::Escape);
     h.run();
-    assert!(h.query_by_label("Genshin Impact").is_none());
+    assert!(h.query_by_label("Game").is_none());
 }
 
 #[test]
@@ -705,13 +705,13 @@ fn the_menu_opens_copies_and_changes_the_view() {
     h.run();
     options(&mut h, "WhatsApp");
     // A click outside only closes it.
-    h.get_by_label("Genshin Impact").click();
+    h.get_by_label("Game").click();
     h.run();
     assert!(h.query_by_label("Options of WhatsApp").is_none());
     h.get_by_label("About WhatsApp");
     options(&mut h, "WhatsApp");
     // On another one, it changes to that one.
-    options(&mut h, "Genshin Impact");
+    options(&mut h, "Game");
     h.key_press(Key::Escape);
     h.run();
     options(&mut h, "Spotify");
@@ -1166,7 +1166,7 @@ fn full() -> Phone {
             .map(|(i, size)| file(1843 - i * 74, "MOV", size * M)),
     );
     let apps = [
-        ("Genshin Impact", 3_900, 13_800, [122, 108, 200]),
+        ("Game", 3_900, 13_800, [122, 108, 200]),
         ("WhatsApp", 210, 11_600, [37, 211, 102]),
         ("Spotify", 190, 7_400, [30, 215, 96]),
         ("TikTok", 420, 5_200, [238, 29, 82]),
