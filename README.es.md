@@ -8,6 +8,7 @@
 
 ### [Descárgalo](https://kamus1.github.io/phonediskgrid/)
 
+![Desarrollado con un asistente de IA](https://img.shields.io/badge/desarrollado%20con-asistente%20de%20IA-8A2BE2)
 ![iPhone y Android](https://img.shields.io/badge/iPhone%20%C2%B7%20Android-f47230)
 ![Windows y Linux](https://img.shields.io/badge/Windows%20%C2%B7%20Linux-2370cd)
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-lightgrey)](LICENSE)
